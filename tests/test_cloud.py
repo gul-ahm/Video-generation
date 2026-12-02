@@ -701,6 +701,15 @@ class Checks(unittest.TestCase):
                          [("a", 7.2), ("a", 0.6), ("b", 3.9), ("b", 3.6), ("c", 0.9), ("c", 7.0)], "neither alone: both take a part")
         card = make.break_long_runs(pic("a", 3) + [[Path("card_1.json"), 3.0, 0.0]])
         self.assertEqual([s[0].stem for s in card], ["a", "a", "a", "card_1"], "a card is never borrowed")
+        p = lambda name, secs: [Path(f"{name}.jpg"), secs, 0.0, {}]
+        day13 = make.break_long_runs([p("x", 5.53), p("b", 5.25), p("e", 6.59), p("e", 3.16), p("f", 4.93), p("g", 3.43)])
+        self.assertLessEqual(qa.longest_same(day13), make.TAKE_MAX, "the next shot would keep 0.91 s: the one before takes it")
+        self.assertTrue(all(s[1] >= 1.0 for s in day13))
+        day18 = make.break_long_runs([[Path("card_d.json"), 3.5, 0.0], p("s8", 7.17), p("sb", 3.79), p("sb", 4.54),
+                                      [Path("card_4.json"), 3.55, 0.0]])
+        self.assertLessEqual(qa.longest_same(day18), make.TAKE_MAX, "no room either side: a second's cutaway to s8")
+        self.assertEqual([x[0].stem for x in day18], ["card_d", "s8", "sb", "s8", "sb", "card_4"])
+        self.assertAlmostEqual(sum(x[1] for x in day18), 22.55)
 
     def test_a_slow_beat_shows_its_pictures_in_turn_not_each_too_long(self):
         import make

@@ -299,16 +299,15 @@ def break_long_runs(shots):
             extra = secs - SAME_MAX
             room = lambda r, end: max(0.0, TAKE_MAX - r[2]) if r and pic(shots[r[end]]) else 0.0
             ra, rb, least = room(after, 0), room(before, 1), max(extra, 0.5)  # no sliver of a picture under 0.5 s
-            if ra >= least:
-                take_a, take_b = least, 0.0
-            elif rb >= least:
-                take_a, take_b = 0.0, least
-            elif ra >= 0.5 and rb >= 0.5 and ra + rb >= extra:
-                take_a = min(ra, extra - 0.5)
-                take_b = extra - take_a
-            else:
-                continue
-            if shots[last][1] - take_a < 1.0 or shots[first][1] - take_b < 1.0:
+            # the first way that leaves every shot of the run a second at least (day 13: the next picture had room,
+            # but its 3.16 s shot would keep 0.91 s, so the run stayed 9.75 s though the picture before had room too)
+            ways = [(least, 0.0) if ra >= least else None, (0.0, least) if rb >= least else None,
+                    (min(ra, extra - 0.5), extra - min(ra, extra - 0.5)) if ra >= 0.5 and rb >= 0.5 and ra + rb >= extra
+                    else None]
+            take_a, take_b = next((w for w in ways if w and shots[last][1] - w[0] >= 1.0 and shots[first][1] - w[1] >= 1.0),
+                                  (0.0, 0.0))
+            if not take_a and not take_b:
+                cutaway(shots, first, last, before if before and pic(shots[before[1]]) else after)
                 continue
             if take_a:
                 shots[last][1] -= take_a
@@ -326,6 +325,24 @@ def break_long_runs(shots):
                 shots.insert(first, piece)
                 before[2] += take_b
     return shots
+
+
+def cutaway(shots, first, last, other):
+    """A run too long with no neighbour that can take its extra seconds (day 18: a card on one side, a 7.17 s
+    picture on the other) cuts away to that neighbour's picture for a second in its middle, so it is two runs.
+    No picture more is drawn."""
+    if not other or first == last or shots[other[0]][0].suffix.lower() not in (".jpg", ".png"):
+        return
+    half = sum(s[1] for s in shots[first:last + 1]) / 2
+    at, pos = first + 1, shots[first][1]
+    while at < last and pos + shots[at][1] <= half:
+        pos, at = pos + shots[at][1], at + 1
+    donor = at if shots[at][1] >= shots[at - 1][1] else at - 1  # the longer shot beside the cut gives the second
+    if shots[donor][1] < 2.0:
+        return
+    shots[donor][1] -= 1.0
+    shots.insert(at, [shots[other[0]][0], 1.0, shots[at][2],
+                      {x: v for x, v in shots[at][3].items() if x not in ("caption", "intro")} if len(shots[at]) > 3 else {}])
 
 
 def hold_captions(shots, stop):
