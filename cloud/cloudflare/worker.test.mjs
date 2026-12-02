@@ -525,6 +525,23 @@ test("a day tried again keeps its research and goes on from the GPU stage", asyn
   assert.match(w.told.find((t) => t.includes("keep their research")), /Day 1 keep their research/);
 });
 
+test("a day tried again keeps its GPU stage and rendered chapters: only the missing chapter is made", async () => {
+  const w = world({ perDay: 1, status: () => "running" });
+  await toParts(w, 3);
+  const id = w.last("gpu").jobs[0].id;
+  await w.report(w.last("part", 0), "done");
+  await w.report(w.last("part", 2), "done");
+  w.kv.set(`job:${id}`, JSON.stringify({ ...JSON.parse(w.kv.get(`job:${id}`)), status: "failed" }));
+  w.kv.set("state", JSON.stringify({ ...w.state(), batch: null, started: {}, retry: [1], next_day: 2 }));
+  const before = { gpu: w.pushes.filter((p) => p.stage === "gpu").length, parts: w.pushes.filter((p) => p.stage === "part").length };
+  await w.tick();
+  assert.equal(w.pushes.filter((p) => p.stage === "gpu").length, before.gpu, "day 15: no second picture check");
+  assert.deepEqual(w.pushes.filter((p) => p.stage === "part").slice(before.parts).map((p) => p.part), [1]);
+  await w.report(w.last("part", 1), "done");
+  assert.equal(w.pushes.filter((r) => r.stage === "join").length, 1);
+  assert.match(w.told.find((t) => t.includes("rendered chapters")), /Day 1 keep their voice, pictures and rendered chapters/);
+});
+
 test("/ready sends every video still waiting for its Yes or No again, with the buttons and its checks", async () => {
   const w = world();
   await toParts(w, 1);

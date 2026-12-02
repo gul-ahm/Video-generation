@@ -8,6 +8,9 @@ Pictures are literal: a beat that rests on an article shows that article's scree
 narration rests on marked in yellow when they can be found on the page; the others get a realistic scene of what the
 sentence says (no metaphors, no children, no animals the story does not have). A religious claim names its Sunni
 book when it is told.
+Story mode (few sources about the subject): beyond the claims the script may tell what the traditional accounts say,
+and every such sentence says so in the narration, that no strong source has been found for it yet. A book or a
+scholar is named only when the claims name them; none is ever made up.
 """
 import json
 import os
@@ -27,7 +30,7 @@ OUTLINE = """Plan a {minutes} minute documentary: "{title}". It is built only fr
 {n} chapters that tell it as one story with rising stakes. The first chapter opens on the most gripping true moment
 or the central question, in its first two sentences; background comes after that.
 Give every chapter the numbers of all the ledger claims that belong to it, usually 60 to 120: the writer picks
-from them, so a fuller list makes a richer, better sourced chapter. A claim that links two chapters may be in both.
+from them, so a fuller list makes a richer, better sourced chapter. A claim that links two chapters may be in both.{thin}
 Return JSON: {{"title": "clickable and true, under 70 characters", "thumb": "3 to 5 words",
 "chapters": [{{"title": "...", "card": "2 to 4 words", "brief": "what this chapter covers and how it ends",
 "claims": [1, 2, 3]}}]}}
@@ -52,7 +55,7 @@ names over general lines, and claims confirmed by several sources first.
   writes in al-Bidaya"), with respect for the Prophet and his Companions. If it also has Experts, say that
   historians agree; if its Note shows they differ, give both views.
 - a claim marked with Experts may name them ("historian Steven Runciman writes", "Britannica notes").
-Plain spoken English, short sentences, present tension, no headings, no lists, no "in this video", no greeting.
+{story}Plain spoken English, short sentences, present tension, no headings, no lists, no "in this video", no greeting.
 {extra}
 After a sentence that rests on a claim, put its number in square brackets, like [12]. One paragraph per idea,
 a blank line between paragraphs.
@@ -62,6 +65,7 @@ CLAIMS
 
 MORE = """This chapter has {have} words and needs about {words}. Write {gap} more words that continue it, using
 claims from the list that it has not used yet, with the same rules and the same [number] marks. Only the new text.
+{story}
 
 CHAPTER SO FAR
 {text}
@@ -83,6 +87,19 @@ Return JSON: {{"prompts": ["...", "..."]}} with exactly {n} prompts.
 {beats}"""
 
 
+STORY = """Few sources about this subject were found, so the chapter may also tell what the traditional accounts of
+{subject} say, beyond the claims (this goes before the rule to use only the claims). Every sentence that does not rest on a claim must say so in its own words, varied
+from sentence to sentence: "the traditional accounts say", "as the old chronicles tell it, though no strong source
+confirms it", "the story is told that", "no firm record of this has been found yet". Put [0] after it.
+Name a book, a chronicler or a Muslim scholar only when a claim below names them (a Book or an Expert), and then say
+the account is found in their writing. Never make up a book, a quote, a name or an exact number; where the accounts
+give a number, say it is the number the accounts give.
+"""
+
+OPENING = ("Say once, early and plainly, that much of this story comes from traditional accounts and that strong "
+           "sources for parts of it have not been found yet.")
+
+
 def lines(claims, ids=None):
     return "\n".join(f"{c['id']}. ({c['status']}) {c['claim']}" + (f" [{c['date']}]" if c.get("date") else "")
                      + (f" Book: {', '.join(c['books'])}" if c.get("books") else "")
@@ -91,8 +108,8 @@ def lines(claims, ids=None):
                      for c in claims if ids is None or c["id"] in ids)
 
 
-def script(title, minutes, claims, sources, folder):
-    """script.md in the History Studio format, from the ledger."""
+def script(title, minutes, claims, sources, folder, story=False):
+    """script.md in the History Studio format, from the ledger; story=True when few sources are about the subject."""
     parts = folder / "parts"
     parts.mkdir(parents=True, exist_ok=True)
     sure = [c for c in claims if c["status"] != "unverified"]
@@ -101,7 +118,9 @@ def script(title, minutes, claims, sources, folder):
     n = max(5, round(minutes / 4))
     if not f.exists():
         writer.say(f"planning {n} chapters")
-        f.write_text(json.dumps(writer.llm(OUTLINE.format(minutes=minutes, title=title, n=n, ledger=lines(claims)),
+        thin = ("\nThe ledger is thin: plan the chapters from the traditional accounts of the event as well; a chapter "
+                "may have few claims or none.") if story else ""
+        f.write_text(json.dumps(writer.llm(OUTLINE.format(minutes=minutes, title=title, n=n, ledger=lines(claims), thin=thin),
                                            as_json=True, temp=0.6, role="write"), ensure_ascii=False, indent=1), encoding="utf-8")
     plan = json.loads(f.read_text(encoding="utf-8"))
     chapters = plan["chapters"]
@@ -110,6 +129,7 @@ def script(title, minutes, claims, sources, folder):
     # only pages from an edited reference, a university, a museum or a Sunni hadith site go on screen as proof
     shot_of = {s["id"]: s for s in sources if s.get("shot") and research.trusted(s["url"])}
     summary = " | ".join(f"{i}. {c['title']}" for i, c in enumerate(chapters, 1))
+    told = STORY.format(subject=os.getenv("DOC_SUBJECT") or title) if story else ""
     prev, used, cards = "(this is the opening)", set(), []
     md = [f"# {plan['title']}", f"thumb: {plan['thumb']}", ""]
     for i, c in enumerate(chapters, 1):
@@ -118,17 +138,18 @@ def script(title, minutes, claims, sources, folder):
         if not f.exists():
             writer.say(f"writing chapter {i} of {len(chapters)}")
             extra = ("Open on the hook: the most gripping true moment or the question, in the first two sentences."
-                     if i == 1 else "End the film on what is known, what is still open and one last thought."
-                     if i == len(chapters) else "End on an open question that leads into the next chapter.")
+                     + (f" {OPENING}" if story else "") if i == 1 else
+                     "End the film on what is known, what is still open and one last thought." if i == len(chapters)
+                     else "End on an open question that leads into the next chapter.")
             text = writer.llm(CHAPTER.format(i=i, n=len(chapters), title=plan["title"], plan=summary, chapter=c["title"],
-                                             brief=c.get("brief", ""), prev=prev, words=words, extra=extra, claims=own))
+                                             brief=c.get("brief", ""), prev=prev, words=words, extra=extra, claims=own, story=told))
             for _ in range(2):  # a short chapter is the reason a "25 minute" video came out at 15
                 have = len(re.sub(r"\[\d+\]", "", text).split())
                 if have >= 0.9 * words:
                     break
                 writer.say(f"chapter {i} has {have} of {words} words, asking for more")
                 text += "\n\n" + writer.llm(MORE.format(have=have, words=words, gap=words - have, text=text,
-                                                        claims=own + "\n" + lines(claims)))
+                                                        claims=own + "\n" + lines(claims), story=told))
             f.write_text(text, encoding="utf-8")
         text = f.read_text(encoding="utf-8").strip()
         prev = re.sub(r"\[\d+\]", "", text)[-500:]
@@ -169,5 +190,6 @@ def script(title, minutes, claims, sources, folder):
             md[at] = md[at].replace(src["shot"], str(marked[(src["id"], cid)]))
     (folder / "script.md").write_text("\n".join(md), encoding="utf-8")
     total = sum(len(l.split()) for l in md if l and not l.startswith(("#", ">", "card:", "visuals:", "thumb:")))
-    print(f"  script: {total} words, about {total / SPOKEN:.1f} minutes, {len(used)} source screenshots in it", flush=True)
+    print(f"  script: {total} words, about {total / SPOKEN:.1f} minutes, {len(used)} source screenshots in it"
+          + (", told as traditional accounts (few sources)" if story else ""), flush=True)
     return folder / "script.md"

@@ -370,6 +370,9 @@ def lit(ch, plan):
 # second and third view of its scene. One picture per 40 word beat held 13 seconds and drifted off the sentence.
 WORDS_PER_PICTURE = int(os.getenv("WORDS_PER_PICTURE", "22"))  # 18 gave day 6 12.4 pictures a minute (at most 12)
 VIEWS = ("the same moment from another angle, closer", "the same scene from further away, wide")
+PER_MINUTE = 11.5  # pictures a chapter may draw a minute (qa: different pictures per minute, at most 12)
+UNREAD_MAX = 0.1  # share of pictures the vision API may leave unanswered before the check waits for it
+REDRAW_FLOOR = 0.4  # under this share fit at the first look, a redraw cannot save the film (good films: 62% and up)
 SOURCE_MAX = float(os.getenv("SOURCE_MAX", "4.5"))  # an article fills the screen this long, then the beat's picture
 
 
@@ -393,7 +396,7 @@ def pictures_of(ch, plan, skip=()):
     when it gets no real footage (in the cloud always: the render machine has no GPU); a beat that shows an article
     draws its own picture for the time after the article."""
     clips = os.getenv("CLIPS", "1") == "1" and os.getenv("CLOUD") != "1"
-    out = []
+    beats, lengths = [], ch.get("lengths")
     for i, (p, shot) in enumerate(zip(lit(ch, plan), ch["shots"])):
         if not p or i in skip:
             continue
@@ -405,13 +408,18 @@ def pictures_of(ch, plan, skip=()):
             p = source_parts(p)[3]
             if not p:
                 continue
-        views = -(-shot[1] // WORDS_PER_PICTURE)
-        if ch.get("lengths"):  # a slowly spoken beat: one picture every SAME_MAX seconds, or it is on too long
-            views = max(views, math.ceil(ch["lengths"][i] / SAME_MAX))
-        views = max(1, min(3, views))
-        poses = shot[3] if os.getenv("POSES", "1") == "1" else []
-        out += [(p if v == 0 else f"{p}, {VIEWS[v - 1]}", i, poses if v == 0 else []) for v in range(views)]
-    return out
+        need = min(3, math.ceil(lengths[i] / SAME_MAX)) if lengths else 1  # a slowly spoken beat: one every SAME_MAX
+        beats.append([p, i, shot, need, max(1, min(3, max(need, -(-shot[1] // WORDS_PER_PICTURE))))])
+    if lengths:  # the views a long sentence adds come off the quickest beats first (day 13: 12.01 pictures a minute)
+        budget = int(PER_MINUTE * sum(lengths) / 60)
+        while sum(b[4] for b in beats) > budget:
+            spare = [b for b in beats if b[4] > b[3]]
+            if not spare:
+                break
+            min(spare, key=lambda b: lengths[b[1]] / b[4])[4] -= 1
+    poses = lambda shot: shot[3] if os.getenv("POSES", "1") == "1" else []
+    return [(p if v == 0 else f"{p}, {VIEWS[v - 1]}", i, poses(shot) if v == 0 else [])
+            for p, i, shot, _, views in beats for v in range(views)]
 
 
 def spoken(s, voices):
@@ -562,9 +570,6 @@ def judge(todo, items, subject, cache_file):
             ex.shutdown(wait=False, cancel_futures=True)
     if looked:
         print(f"  {writer.usage()} for {len(todo)} pictures", flush=True)
-    missing = [x.name for x in todo if not known(cache, x)]
-    if missing:
-        raise SystemExit(f"picture check: no readable answer for {len(missing)} pictures ({', '.join(missing[:5])})")
     return cache
 
 
@@ -609,15 +614,29 @@ def check_pictures(s, plans, folder):
     if os.getenv("PICTURE_CHECK_LIMIT"):
         items = dict(list(items.items())[:int(os.getenv("PICTURE_CHECK_LIMIT"))])
     cache_file = folder / "picture_check_cache.json"
-    todo, verdict = list(items), {}
+    todo, verdict, unread = list(items), {}, []
     for attempt in range(3):
         cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
         here = [x for x in todo if x.exists()]
         cache = judge([x for x in here if not known(cache, x)], items, subject, cache_file)
-        verdict.update({x: faults(cache[x.name]["answer"]) if x in here else "the redraw did not arrive" for x in todo})
+        # a few calls given up at the time limit no longer throw the stage away (day 17: 36 of 167, and the whole
+        # GPU session ran again); those pictures are left out of the count. Many of them: the API is down, a wait
+        new = [x for x in here if not known(cache, x)]
+        unread += new
+        if len(unread) > UNREAD_MAX * len(items):
+            raise SystemExit(f"service busy: picture check: no readable answer for {len(unread)} pictures "
+                             f"({', '.join(x.name for x in unread[:5])})")
+        verdict.update({x: "" if x in new else faults(cache[x.name]["answer"]) if x in here
+                        else "the redraw did not arrive" for x in todo})
         todo = [x for x in todo if verdict[x]]
-        print(f"  pictures: {len(items) - len(todo)} of {len(items)} fit their line", flush=True)
+        fit = len(items) - len(todo) - len(unread)
+        print(f"  pictures: {fit} of {len(items) - len(unread)} fit their line", flush=True)
         if not todo or attempt == 2 or os.getenv("PICTURE_REDRAW", "1") == "0":
+            break
+        if len(items) >= 20 and fit < REDRAW_FLOOR * (len(items) - len(unread)):
+            # the pictures do not miss by a detail: the script and the pictures tell different stories (day 17, about
+            # galaxies, fit 52 of 337; two redraws of 509 pictures took 2.3 GPU hours and it still failed)
+            print(f"  pictures: under {REDRAW_FLOOR:.0%} fit, nothing is drawn again", flush=True)
             break
         for path in todo:  # the picture and everything made from it (cut out layers, pose frames)
             for f in path.parent.glob(f"{path.stem}.*"):
@@ -625,7 +644,8 @@ def check_pictures(s, plans, folder):
         kaggle_gpu.pictures([(f"{items[x][0]}, true to {subject}", items[x][2] + 1000 * (attempt + 1), x,
                               avoid_of(verdict[x])) for x in todo], [])
     (folder / "picture_check.json").write_text(json.dumps({
-        "checked": len(items), "fit": len(items) - len(todo),
+        "checked": len(items) - len(unread), "fit": len(items) - len(todo) - len(unread),
+        "unread": [x.name for x in unread],
         "misses": [{"file": x.name, "line": items[x][1][:160], "problem": verdict[x],
                     "by": cache.get(x.name, {}).get("by", "")} for x in todo]},
         indent=1, ensure_ascii=False), encoding="utf-8")
@@ -726,11 +746,14 @@ def timeline(ch, dur, words, folder, plan=None, first=False):
                 continue
             n = max(1, round(length / secs))
         pics = views[i]
-        n = max(n, len(pics))
+        n = max(n, len(pics), math.ceil(length / SAME_MAX))
+        # a beat too slow for its pictures in a row shows them in turn (a b c a b c): in a row its three pictures of
+        # a 29 s beat stayed 9.75 s each (day 13), 8.33 s on day 18, and no neighbour had room to take any of it
+        turns = pics and length / len(pics) > SAME_MAX
         for j in range(n):
             if not img and pool:
                 last, k = pool[k % len(pool)], k + 1
-            last = pics[j * len(pics) // n] if pics else img or last
+            last = (pics[j % len(pics)] if turns else pics[j * len(pics) // n]) if pics else img or last
             if last is None:
                 raise RuntimeError(f"no visuals for chapter '{ch['title']}', check internet or the visuals line")
             # the first shot of a beat plays its poses (render does that), the next ones hold the final pose

@@ -321,21 +321,32 @@ async function startBatch(env, s, days) {
   s.retry = (s.retry || []).filter((d) => !days.includes(d));
   s.next_day = Math.max(s.next_day, ...days.map((d) => d + 1));
   const waiting = [], researched = [];
+  const rendering = [];
   for (const job of jobs) {
-    // a day tried again keeps its research: its script, voice and pictures are on Drive, and doing it again spent
-    // a hundred read calls a video and threw the GPU work away (days 5 to 7, 25 Nov)
-    const keep = (await get(env, unitKey(job, "research"), null))?.state === "done";
-    for (const k of (await env.KV.list({ prefix: `unit:${job.id}:` })).keys) {
-      if (!(keep && k.name.endsWith(":research"))) await env.KV.delete(k.name);
-    }
+    // a day tried again keeps what it finished: its research (a hundred read calls, days 5 to 7), its GPU stage
+    // and the chapters already rendered (day 15 drew its check again and rendered all six for one part that
+    // found no machine). Only what failed runs again.
+    const had = await units(env, job);
+    job.chapters = (await get(env, `job:${job.id}`, null))?.chapters ?? null;  // the GPU stage counted them
+    const keep = (k) => had[k]?.state === "done" && (k === "research" || (had.research?.state === "done" &&
+      job.chapters && (k === "gpu" || (had.gpu?.state === "done" && k.startsWith("part")))));
+    for (const k of Object.keys(had)) if (!keep(k)) await env.KV.delete(unitKey(job, k));
     await put(env, `job:${job.id}`, job);
-    if (keep) researched.push(job.day);
+    if (keep("gpu")) rendering.push(job);
+    else if (keep("research")) researched.push(job.day);
     else if ((await pushUnit(env, job, "research")).state === "waiting") waiting.push(job.day);
+  }
+  for (const job of rendering) {
+    const all = await units(env, job);
+    const left = [...Array(job.chapters).keys()].map((k) => `part${k}`).filter((k) => all[k]?.state !== "done");
+    for (const k of left) await pushUnit(env, job, k);
+    if (!left.length) await joinWhenReady(env, job, all);
   }
   await put(env, "state", s);
   if (researched.length) await gpuWhenReady(env, s);
   return `Today's videos started: ${jobs.map((j) => `day ${j.day} ${j.title}`).join("; ")}.\n` +
     (researched.length ? `Day ${researched.join(", ")} keep their research and go on from the GPU stage.\n` : "") +
+    (rendering.length ? `Day ${rendering.map((j) => j.day).join(", ")} keep their voice, pictures and rendered chapters; only the rest is made.\n` : "") +
     `Research first, then one GPU session for all of them.` +
     (waiting.length ? `\n(research of day ${waiting.join(", ")} waits for a free machine)` : "");
 }

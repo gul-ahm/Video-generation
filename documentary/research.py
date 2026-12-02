@@ -5,7 +5,9 @@
    the sources found so far do not cover.
 2. Free search engines (ddgs: DuckDuckGo, Bing, Brave, Yahoo and others in turn, no key) answer each; the
    references cited by the Wikipedia articles are added. Every page or PDF is downloaded and its text taken out
-   (trafilatura, pypdf), up to DOC_SOURCES sources (150) with DOC_PER_SITE (4) per site.
+   (trafilatura, pypdf), up to DOC_SOURCES sources (150) with DOC_PER_SITE (4) per site. Gemini then keeps only the
+   pages about the subject (a search for Cordoba brought a galaxy survey); under DOC_ENOUGH (15) of them the subject
+   is searched again by its name and in the classical chroniclers.
 3. Gemini reads every source on its own and lists what it states: the claim, the exact words it rests on, who says
    it, dates and numbers.
 4. The claims are merged into one ledger. A claim found on two or more independent sites is "confirmed"; on one
@@ -98,6 +100,13 @@ Return JSON: {{"claims": [{{"claim": "...", "sources": [1, 4], "date": "", "alle
 
 {claims}"""
 
+ABOUT = """Documentary: "{title}", about {subject}. Below are web pages a search found for it: number, headline, site
+and how each begins. Which are about this subject (its event, people, place and time)? A page about something else
+that only shares a name (another place called the same, a ship, a survey, a company, a sports team) is not.
+Return JSON: {{"about": [the numbers of the pages about it]}}
+
+{pages}"""
+
 ISLAMIC = """These claims were marked as religious. Keep only those about Islam itself: the Prophet Muhammad, his
 Companions, a hadith, the Quran, or Islamic belief and worship. Claims about Christianity, churches, icons, other faiths,
 buildings or a ruler's politics are not. Return JSON: {{"islamic": [the numbers to keep]}}
@@ -131,7 +140,12 @@ Return JSON: {{"tag": "1453", "left": {{"number": "21", "label": "YEAR OLD SULTA
 LEDGER
 {ledger}"""
 
-BACKENDS = {"text": ["duckduckgo", "bing", "brave", "mojeek", "yahoo", "startpage", "google"],
+ENOUGH = int(os.getenv("DOC_ENOUGH", "15"))  # sources about the subject below which it is searched again by name
+# the classical historians a thin subject is looked for in, by name
+CHRONICLERS = ("al-Tabari", "Ibn al-Athir", "Ibn Kathir al-Bidaya", "Ibn Khaldun", "al-Maqqari Nafh al-Tib",
+               "Ibn Abd al-Hakam", "al-Baladhuri Futuh al-Buldan", "Ibn Idhari al-Bayan")
+
+BACKENDS = {"text":["duckduckgo", "bing", "brave", "mojeek", "yahoo", "startpage", "google"],
             "news": ["duckduckgo", "bing", "yahoo"]}
 _turn = {"text": 0, "news": 0}
 
@@ -226,7 +240,7 @@ def gather(title, minutes, folder):
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))
     most, per = int(os.getenv("DOC_SOURCES", "150")), int(os.getenv("DOC_PER_SITE", "4"))
-    found, per_site, tried = {}, {}, set()
+    found, per_site, tried, looked, ids = {}, {}, set(), set(), iter(range(1, 10 ** 6))
 
     def take(results):
         if len(found) >= most:
@@ -238,9 +252,18 @@ def gather(title, minutes, folder):
                 if len(text.split()) < 250 or per_site.get(site(r["url"]), 0) >= per or len(found) >= most:
                     continue
                 per_site[site(r["url"])] = per_site.get(site(r["url"]), 0) + 1
-                found[r["url"]] = {"id": len(found) + 1, "url": r["url"], "site": site(r["url"]),
+                found[r["url"]] = {"id": next(ids), "url": r["url"], "site": site(r["url"]),
                                    "headline": r["title"] or head, "published": date, "words": len(text.split()),
                                    "text": text}
+
+    def keep_on_topic():  # day 17: a search for Cordoba brought a galaxy survey and a cruise, and the film told those
+        new = [s for s in found.values() if s["id"] not in looked]
+        looked.update(s["id"] for s in new)
+        kept = {s["id"] for s in on_topic(title, subject, new)}
+        for s in new:
+            if s["id"] not in kept:
+                per_site[s["site"]] -= 1
+                del found[s["url"]]
 
     known = os.getenv("DOC_SUBJECT", "")  # the event behind a headline that does not name it ("Battle of Mu'tah, 629")
     about = f"\nIt is about: {known}. Every search must be about this event." if known else ""
@@ -259,15 +282,44 @@ def gather(title, minutes, folder):
         take(search(q))
     writer.say("wikipedia references")
     take(wiki_refs(known or title)[:200])
+    keep_on_topic()
     heads = "\n".join(f"- {s['headline']} ({s['site']})" for s in found.values())
     more = writer.llm(GAPS.format(title=title, found=heads, n=14), as_json=True, temp=0.5)["searches"][:14]
     for q in more:
         writer.say(f"searching what is missing: {q}")
         take(search(q))
+    keep_on_topic()
+    if len(found) < ENOUGH:  # few pages about it: the subject itself, by name, and what its chroniclers wrote
+        writer.say(f"only {len(found)} sources about {subject}, searching by its name and its chroniclers")
+        for q in [f'"{subject}"', f"{subject} history", f"{subject} chronicle", f"{subject} primary sources",
+                  *[f"{subject} {who}" for who in CHRONICLERS]]:
+            take(search(q))
+        take(wiki_refs(subject)[:200])
+        keep_on_topic()
     sources = list(found.values())
-    writer.say(f"{len(sources)} sources from {len(per_site)} sites read ({len(tried)} pages tried)")
+    writer.say(f"{len(sources)} sources from {sum(n > 0 for n in per_site.values())} sites read ({len(tried)} pages tried)")
     out.write_text(json.dumps(sources, ensure_ascii=False, indent=1), encoding="utf-8")
     return sources
+
+
+def on_topic(title, subject, sources):
+    """The sources that are about the subject, forty pages a call. A piece the model cannot answer keeps its pages:
+    nothing is thrown away on a guess."""
+    keep = set()
+    for k in range(0, len(sources), 40):
+        piece = sources[k:k + 40]
+        pages = "\n".join(f"{s['id']}. {s['headline'] or '(no headline)'} ({s['site']}): {' '.join(s['text'].split()[:60])}"
+                          for s in piece)
+        try:
+            got = writer.llm(ABOUT.format(title=title, subject=subject, pages=pages), as_json=True, temp=0.1, fast=True)
+            keep |= {int(n) for n in got.get("about", []) if str(n).isdigit()}
+        except (Exception, SystemExit) as err:
+            writer.say(f"topic check of {len(piece)} sources not answered ({str(err)[:60]}), all kept")
+            keep |= {s["id"] for s in piece}
+    off = [s for s in sources if s["id"] not in keep]
+    if off:
+        writer.say(f"{len(off)} sources about something else left out: " + "; ".join(s["headline"][:40] for s in off[:3]))
+    return [s for s in sources if s["id"] in keep]
 
 
 def ledger(title, sources, folder):

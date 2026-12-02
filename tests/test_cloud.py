@@ -341,9 +341,14 @@ class Checks(unittest.TestCase):
         self.assertEqual([(beat, poses) for _, beat, poses in got], [(0, ["pose"]), (0, []), (0, []), (1, []), (2, [])])
         self.assertTrue(got[1][0].endswith(make.VIEWS[0]))
         self.assertEqual(got[3][0], "Close shot of a letter")
-        ch["lengths"] = [10, 3, 16.0]  # the sword is spoken slowly: one picture every 7.5 s
+        ch["lengths"] = [16, 3, 16.0]  # the sword is spoken slowly: one picture every 7.5 s
         with mock.patch.object(make, "lit", lambda ch, plan: [x[0] for x in ch["shots"]]):
             self.assertEqual([beat for _, beat, _ in make.pictures_of(ch, {})], [0, 0, 0, 1, 2, 2, 2])
+        quick = {"shots": [(f"shot {k}", 40, "forty words", []) for k in range(6)], "lengths": [7.0] * 6}
+        with mock.patch.object(make, "lit", lambda ch, plan: [x[0] for x in ch["shots"]]):
+            got = make.pictures_of(quick, {})
+        self.assertEqual(len(got), 8, "42 s draw at most 8 pictures (11.5 a minute): the views long sentences add go first")
+        self.assertEqual(sorted({beat for _, beat, _ in got}), list(range(6)), "every beat keeps its own picture")
         self.assertEqual(make.source_parts("source: a.png | bbc.com | 2024-01-02")[:3], ("a.png", "bbc.com", "2024-01-02"))
 
     def test_a_picture_that_misses_its_line_is_drawn_again_and_counted(self):
@@ -511,6 +516,40 @@ class Checks(unittest.TestCase):
             writer.tell_usage()
         self.assertEqual(posted, [("https://w/usage", {"m": 5})], "only what the worker has not heard yet")
 
+    def test_a_few_unanswered_pictures_leave_the_count_and_many_make_the_check_wait(self):
+        import make
+        ok = {"later": False}
+        silent = lambda gone: lambda parts: {"pictures": [{"later": False, "n": k} for k, x in
+                                                          enumerate([p for p in parts if isinstance(p, Path)], 1)
+                                                          if x.name not in gone]} if sum(isinstance(p, Path) for p in parts) > 1 \
+            else ({} if [p for p in parts if isinstance(p, Path)][0].name in gone else ok)
+        _, _, got = self.checked({}, {}, pictures=20, local="0", look=silent({"s3.jpg"}))
+        self.assertEqual((got["checked"], got["fit"], got["unread"]), (19, 19, ["s3.jpg"]), "day 17: one given up call cost the stage")
+        with self.assertRaisesRegex(SystemExit, r"^service busy: picture check: no readable answer for 3"):
+            self.checked({}, {}, pictures=20, local="0", look=silent({"s1.jpg", "s2.jpg", "s3.jpg"}))
+
+    def test_pictures_that_tell_another_story_are_not_drawn_again(self):
+        import make
+        d = Path(tempfile.mkdtemp())
+        pics = []
+        for k in range(20):
+            pics.append(d / "img" / "00" / f"s{k}.jpg")
+            pics[-1].parent.mkdir(parents=True, exist_ok=True)
+            pics[-1].write_bytes(f"{k}".encode())
+        bad = {"unrelated": True, "what": "galaxies"}
+        see = lambda parts: {"pictures": [{**({"later": False} if x.name < "s14" else bad), "n": k}
+                                          for k, x in enumerate([p for p in parts if isinstance(p, Path)], 1)]}
+        drawn = []
+        script = {"title": "t", "chapters": [{"shots": [(f"shot {k}", 10, f"line {k}", []) for k in range(20)]}]}
+        with mock.patch.object(make, "pictures_of", lambda ch, plan: [(f"shot {k}", k, []) for k in range(20)]), \
+                mock.patch.object(make.visuals, "pending", lambda p, f, poses=None: (pics, [], [])), \
+                mock.patch.object(make.writer, "see", see), mock.patch.object(make.writer, "usage", lambda: ""), \
+                mock.patch.object(make.kaggle_gpu, "pictures", lambda todo, moves: drawn.extend(todo)), \
+                mock.patch.dict(os.environ, {"VISION_LOCAL": "0", "PICTURE_REDRAW": "1"}):
+            make.check_pictures(script, [{}], d)
+        self.assertEqual(drawn, [], "6 of 20 fit: a redraw cannot save it, the plan gate holds it at once")
+        self.assertEqual(json.loads((d / "picture_check.json").read_text())["fit"], 6)
+
     def test_the_gpu_model_stays_off_unless_asked_for(self):
         ok = '{"later": false, "writing": false, "body": false, "unrelated": false}'
         gpu, gemini, got = self.checked({}, {f"s{k}.jpg": ok for k in range(3)}, local="0")
@@ -662,6 +701,23 @@ class Checks(unittest.TestCase):
                          [("a", 7.2), ("a", 0.6), ("b", 3.9), ("b", 3.6), ("c", 0.9), ("c", 7.0)], "neither alone: both take a part")
         card = make.break_long_runs(pic("a", 3) + [[Path("card_1.json"), 3.0, 0.0]])
         self.assertEqual([s[0].stem for s in card], ["a", "a", "a", "card_1"], "a card is never borrowed")
+
+    def test_a_slow_beat_shows_its_pictures_in_turn_not_each_too_long(self):
+        import make
+        import qa
+        d = Path(tempfile.mkdtemp())
+        views = [d / f"v{k}.jpg" for k in range(3)]
+        ch = {"title": "c", "visuals": "", "shots": [("Wide shot", 60, "a slow line", [])]}
+        words = [(k * 29.25 / 60, 0, "w") for k in range(60)]  # day 13: one beat of 29.25 s, three pictures
+        with mock.patch.object(make, "lit", lambda ch, plan: ["Wide shot"]), \
+                mock.patch.object(make, "pictures_of", lambda ch, plan, skip=(): [("Wide shot", 0, [])] * 3), \
+                mock.patch.object(make.visuals, "scenes", lambda prompts, folder, poses=None: views), \
+                mock.patch.object(make.visuals, "pose_files", lambda p: []), \
+                mock.patch.object(make.sound, "plan", lambda moods, dur, title: ([], [])), \
+                mock.patch.object(make, "plan_fx", lambda *a: []), mock.patch.dict(os.environ, {"PLAN_ONLY": "1"}):
+            shots = make.timeline(ch, 29.25, words, d, {})[0]
+        self.assertLessEqual(qa.longest_same(shots), 8.0, "in a row each stayed 9.75 s")
+        self.assertEqual({s[0] for s in shots}, set(views), "the same three pictures, none drawn more")
 
     def test_an_article_shows_briefly_then_the_beat_has_its_own_pictures(self):
         import make
@@ -1062,6 +1118,61 @@ class ResearchOnce(unittest.TestCase):
                 mock.patch.object(smoke, "state"), mock.patch.object(smoke, "hook"):
             smoke.video("research")
         found.assert_not_called()  # a smoke or test film is researched every time: it is there to test that
+
+
+class Research(unittest.TestCase):
+    def test_pages_about_something_else_are_left_out_and_a_thin_subject_is_searched_by_name(self):
+        sys.path.insert(0, str(ROOT / "documentary"))
+        import research
+        pages = {"https://a.org/galaxies": "COSMOS-Web maps a million galaxies", "https://b.org/cruise": "MSC cruise to Cordoba",
+                 "https://c.edu/711": "Mughith al-Rumi takes Cordoba in 711"}
+        asked = []
+
+        def search(q, n=10):
+            asked.append(q)
+            if q.startswith('"Capture of Cordoba'):
+                return [{"url": "https://d.edu/mughith", "title": "Mughith and the bridge of Cordoba"}]
+            return [{"url": u, "title": t} for u, t in pages.items()]
+
+        def llm(prompt, as_json=False, **kw):
+            if "Which are about this subject" in prompt:
+                return {"about": [int(line.split(".")[0]) for line in prompt.splitlines()
+                                  if line[:1].isdigit() and ("711" in line or "Mughith" in line)]}
+            return {"searches": ["cordoba"], "islamic": False, "subject": "Capture of Cordoba"}
+        text = lambda url: ((pages.get(url) or "Mughith 711 bridge") + " word" * 300, "", "")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(research, "search", search), \
+                mock.patch.object(research, "read", text), mock.patch.object(research, "wiki_refs", lambda t: []), \
+                mock.patch.object(research.writer, "llm", llm), mock.patch.object(research.writer, "say"), \
+                mock.patch.dict(os.environ, {"DOC_SUBJECT": "Capture of Cordoba by Mughith al-Rumi, 711"}):
+            got = research.gather("The Night Breach That Took Cordoba", 22, Path(d))
+        self.assertEqual(sorted(s["url"] for s in got), ["https://c.edu/711", "https://d.edu/mughith"],
+                         "day 17: the galaxies and the cruise are not sources of a battle")
+        self.assertIn("Capture of Cordoba by Mughith al-Rumi, 711 al-Tabari", asked, "and its chroniclers are searched")
+        self.assertEqual(len({s["id"] for s in got}), 2)
+
+    def test_with_few_sources_every_untold_sentence_says_it_is_a_traditional_account(self):
+        sys.path.insert(0, str(ROOT / "documentary"))
+        import write
+        prompts = []
+
+        def llm(prompt, as_json=False, **kw):
+            prompts.append(prompt)
+            if prompt.startswith("Plan a"):
+                return {"title": "T", "thumb": "x", "chapters": [{"title": "One", "claims": [1]}, {"title": "Two", "claims": []}]}
+            if as_json:
+                return {"prompts": ["Wide shot"] * 40}
+            return "The traditional accounts say the bridge fell at night. [0] " + "word " * 700
+        claims = [{"id": 1, "status": "reported", "claim": "Mughith led the attack.", "sources": [1], "experts": ["al-Maqqari"]}]
+        for story in (False, True):
+            prompts.clear()
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(write.writer, "llm", llm), \
+                    mock.patch.object(write.writer, "say"), mock.patch.object(write.assets, "quote_shots", lambda c, f: {}):
+                write.script("The Night Breach", 8, claims, [], Path(d), story=story)
+                script = (Path(d) / "script.md").read_text()
+            chapters = [p for p in prompts if p.startswith("You are writing")]
+            self.assertEqual(all("no strong source" in p for p in chapters), story)
+            self.assertEqual("strong sources for parts of it have not been found yet" in chapters[0], story)
+            self.assertNotIn("[0]", script, "the mark never reaches the voice")
 
 
 class Thumbnail(unittest.TestCase):
