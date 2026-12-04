@@ -1159,7 +1159,7 @@ class Research(unittest.TestCase):
         self.assertIn("Capture of Cordoba by Mughith al-Rumi, 711 al-Tabari", asked, "and its chroniclers are searched")
         self.assertEqual(len({s["id"] for s in got}), 2)
 
-    def test_with_few_sources_every_untold_sentence_says_it_is_a_traditional_account(self):
+    def test_with_few_sources_the_film_says_so_once_and_hedges_only_what_is_contested(self):
         sys.path.insert(0, str(ROOT / "documentary"))
         import write
         prompts = []
@@ -1167,10 +1167,12 @@ class Research(unittest.TestCase):
         def llm(prompt, as_json=False, **kw):
             prompts.append(prompt)
             if prompt.startswith("Plan a"):
-                return {"title": "T", "thumb": "x", "chapters": [{"title": "One", "claims": [1]}, {"title": "Two", "claims": []}]}
+                return {"title": "T", "thumb": "x", "question": "How did 7,000 take a walled city?",
+                        "twist": "a shepherd showed them a gap in the wall",
+                        "chapters": [{"title": t, "claims": [1]} for t in ("Danger", "Dilemma", "Turn", "Outcome")]}
             if as_json:
                 return {"prompts": ["Wide shot"] * 40}
-            return "The traditional accounts say the bridge fell at night. [0] " + "word " * 700
+            return " ".join(f"The riders cross the river at dawn number {k}. [1]" for k in range(60))
         claims = [{"id": 1, "status": "reported", "claim": "Mughith led the attack.", "sources": [1], "experts": ["al-Maqqari"]}]
         for story in (False, True):
             prompts.clear()
@@ -1179,9 +1181,36 @@ class Research(unittest.TestCase):
                 write.script("The Night Breach", 8, claims, [], Path(d), story=story)
                 script = (Path(d) / "script.md").read_text()
             chapters = [p for p in prompts if p.startswith("You are writing")]
-            self.assertEqual(all("no strong source" in p for p in chapters), story)
-            self.assertEqual("strong sources for parts of it have not been found yet" in chapters[0], story)
+            self.assertEqual(len(chapters), 4, "8 minutes: danger, dilemma, turning point, outcome")
+            self.assertEqual(all("at most\nonce a chapter" in p or "at most once a chapter" in p for p in chapters), story)
+            self.assertEqual(["strong sources for parts of it have not been found yet" in p for p in chapters],
+                             [story, False, False, False], "the film says it once, at its start")
+            self.assertIn("How did 7,000 take a walled city?", chapters[0])
+            self.assertIn("a shepherd showed them a gap in the wall", chapters[-1], "the twist is paid off at the end")
             self.assertNotIn("[0]", script, "the mark never reaches the voice")
+
+    def test_a_chapter_that_says_things_twice_is_written_again_once(self):
+        sys.path.insert(0, str(ROOT / "documentary"))
+        import write
+        said = "Khalid waits in the dark with his riders behind the hill."
+        self.assertEqual(write.repeats("The wind dies. Khalid waits in the dark with his riders behind the hill.", said),
+                         ['"khalid waits in the dark with his riders behind the hill" twice'])
+        found = write.repeats("According to Wikipedia the army was large. " + " ".join(
+            f"Some accounts claim that a wall fell on day {k}." for k in range(3)))
+        self.assertIn('"according to wikipedia" said aloud', found)
+        self.assertIn('"some accounts claim" said aloud', found)
+        self.assertTrue(any("3 times" in x for x in found))
+        self.assertEqual(write.repeats("The gate opens. Riders pour in. The city falls before noon."), [])
+
+
+class Titles(unittest.TestCase):
+    def test_the_upload_title_is_the_best_one_that_does_not_shout_or_start_with_a_year(self):
+        best_title = kernel().best_title
+        pack = {"best": 0, "titles": [{"title": "Battle of Sufetula 647 - Collapse of Byzantine Africa DOCUMENTARY"},
+                                      {"title": "698 AD: The Fall of Byzantine Carthage"},
+                                      {"title": "40,000 vs 100,000: The Battle That Ended Roman Africa"}]}
+        self.assertEqual(best_title(pack, "fallback"), "40,000 vs 100,000: The Battle That Ended Roman Africa")
+        self.assertEqual(best_title({"titles": [{"title": "How 30,000 Arabs OVERCAME Persia"}]}, "fallback"), "fallback")
 
 
 class Thumbnail(unittest.TestCase):

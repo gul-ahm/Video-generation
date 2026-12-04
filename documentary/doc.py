@@ -33,7 +33,7 @@ import write  # noqa: E402
 STORY_SOURCES, STORY_CLAIMS = 6, 40  # under either, the script tells the traditional accounts and says so
 
 
-def main(title, minutes=22):
+def main(title, minutes=8):
     if sys.platform == "darwin":  # a sleeping Mac drops the network and half the screenshots with it
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60]

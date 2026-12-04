@@ -17,7 +17,7 @@ import requests
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SECRETS = ROOT / "secrets"
-NAME = "history-studio"
+NAME = "history-short"
 TICK = "*/30 * * * *"  # every half hour the worker starts the next video when nothing runs and the day has room
 
 
@@ -76,6 +76,10 @@ def kv_files(cf=None, space=None, version=None):
 
 def deploy():
     cf, tg = Cloudflare(), env("telegram")
+    stable = SECRETS.parent.parent / "history_studio" / "secrets" / "telegram.env"
+    if stable.exists() and env("telegram") == dict(l.split("=", 1) for l in stable.read_text().split() if "=" in l):
+        # one bot has one webhook: the same token here would move the stable system's buttons to this worker
+        raise SystemExit("secrets/telegram.env is still the stable system's bot: make a new bot with BotFather first")
     kaggle = json.loads((Path.home() / ".kaggle" / "kaggle.json").read_text())
     old = env("worker")
     secret = old.get("HOOK_SECRET") or secrets.token_urlsafe(32)

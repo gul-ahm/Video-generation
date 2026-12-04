@@ -28,7 +28,7 @@ import cutout
 import visuals
 
 TOKEN = Path.home() / ".kaggle" / "kaggle.json"
-SLUG = "history-studio-pictures"
+SLUG = "history-short-pictures"
 WORK = Path("output/.kaggle")
 
 SCRIPT = r'''

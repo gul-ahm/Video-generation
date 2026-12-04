@@ -224,6 +224,18 @@ def quality(f):
     return next((l for l in qa if "checks pass" in l), ""), fix, fix + short
 
 
+def good_title(t):
+    """A title the channel's analytics back: no shouted word, no "Documentary", no year leading it, under 70 characters."""
+    return bool(t) and len(t) <= 70 and "documentary" not in t.lower() and not re.search(r"\b[A-Z]{4,}\b", t) \
+        and not re.match(r"\d{3,4}\s*(AD|CE|BC|BCE)?\s*[:,-]", t)
+
+
+def best_title(meta, fallback):
+    titles = [t.get("title", "") for t in meta.get("titles") or []]
+    k = meta.get("best", 0) if isinstance(meta.get("best"), int) and meta.get("best") < len(titles) else 0
+    return next((t for t in titles[k:k + 1] + titles if good_title(t)), fallback)
+
+
 def deliver():
     """The join: the film and its YouTube pack to Drive, then the worker tells Telegram with Yes and No. A film that
     fails the quality gate goes to Drive as _held and is reported instead, with what failed."""
@@ -243,8 +255,7 @@ def deliver():
         raise Quality(f"the film was made but is held: {summary}. Failed: " + "; ".join(blocking) +
                       f". Look at it on Drive: {link}")
     pack = json.loads((f / "youtube_pack.json").read_text()) if (f / "youtube_pack.json").exists() else {}
-    titles = pack.get("titles") or [{}]
-    best = titles[pack.get("best", 0) if isinstance(pack.get("best"), int) else 0].get("title") or RUN["title"]
+    best = best_title(pack, RUN["title"])
     check = f / "research" / "title_check.json"
     hook("ready", link=link, best=best, quality=summary, fix=fix,
          title_check=json.loads(check.read_text()) if check.exists() else None)

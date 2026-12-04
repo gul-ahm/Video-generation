@@ -10,6 +10,7 @@ import requests
 
 SECRETS = Path(__file__).resolve().parent.parent / "secrets"
 API = "https://www.googleapis.com/drive/v3/files"
+PREFIX = "short_"  # the 8 minute system shares the Drive folder; same topics would overwrite the long films' files
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 
 
@@ -34,7 +35,7 @@ def folder():
 
 def find(name):
     """The file id of <name> in the Drive folder, or None."""
-    q = f"name = '{name}' and '{folder()}' in parents and trashed = false"
+    q = f"name = '{PREFIX}{name}' and '{folder()}' in parents and trashed = false"
     r = requests.get(API, params={"q": q, "fields": "files(id)", "supportsAllDrives": "true"},
                      headers={"Authorization": f"Bearer {token('drive')}"}, timeout=60)
     r.raise_for_status()
@@ -47,7 +48,7 @@ def upload(path, name=None):
     path, name = Path(path), name or Path(path).name
     auth = {"Authorization": f"Bearer {token('drive')}"}
     old = find(name)
-    meta = {"name": name} if old else {"name": name, "parents": [folder()]}
+    meta = {"name": PREFIX + name} if old else {"name": PREFIX + name, "parents": [folder()]}
     url = f"{UPLOAD}/{old}" if old else UPLOAD
     start = (requests.patch if old else requests.post)(url, params={"uploadType": "resumable", "supportsAllDrives": "true"},
                                                        headers={**auth, "X-Upload-Content-Length": str(path.stat().st_size)},

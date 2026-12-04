@@ -22,7 +22,7 @@ from pathlib import Path
 import writer
 
 MODELS = [m.strip() for m in os.getenv("DIRECTOR_MODELS", "claude-opus-5-5-default,gpt-6.1-sol,gemini-4-argon").split(",") if m.strip()]
-TASK = "history-studio-director"
+TASK = "history-short-director"
 
 TASK_CODE = '''import base64
 import contextvars

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import worker from "./worker.js";
 
 // Kaggle's status of a kernel: the GPU kernel ended (nothing of ours or anyone's is there), the others running
-function world({ refuse = () => false, status = (url) => (url.includes("studio-gpu") ? "complete" : "running"), perDay = 1 } = {}) {
+function world({ refuse = () => false, status = (url) => (url.includes("short-gpu") ? "complete" : "running"), perDay = 1 } = {}) {
   const kv = new Map(), told = [], pushes = [], deleted = [], buttons = [];
   const KV = {
     get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v), delete: async (k) => kv.delete(k),
@@ -126,7 +126,7 @@ test("two chapters finishing at the same moment still lead to one join", async (
 });
 
 test("a kernel that ended without a word is noticed by the watch and run again", async () => {
-  const w = world({ status: (url) => (url.includes("studio-render-0-1") ? "error" : url.includes("studio-gpu") ? "complete" : "running") });
+  const w = world({ status: (url) => (url.includes("short-render-0-1") ? "error" : url.includes("short-gpu") ? "complete" : "running") });
   await toParts(w, 2);
   const unit = JSON.parse(w.kv.get(`unit:${w.last("part", 1).id}:part1`));
   w.kv.set(`unit:${w.last("part", 1).id}:part1`, JSON.stringify({ ...unit, at: Date.now() - 3600e3 }));
@@ -198,7 +198,7 @@ test("a stage out of the vision API's free calls waits until they come back", as
 });
 
 test("a kernel waiting in Kaggle's queue for hours is not counted as lost", async () => {
-  const w = world({ status: (url) => (url.includes("studio-gpu") ? "complete" : "queued") });
+  const w = world({ status: (url) => (url.includes("short-gpu") ? "complete" : "queued") });
   await toParts(w, 1);
   const key = `unit:${w.last("part", 0).id}:part0`;
   w.kv.set(key, JSON.stringify({ ...JSON.parse(w.kv.get(key)), at: Date.now() - 6 * 3600e3 }));
@@ -223,7 +223,7 @@ test("the day's videos start together and share one GPU session after all their 
   const w = world({ perDay: 3 });
   await w.tick();
   const research = w.pushes.filter((r) => r.stage === "research");
-  assert.deepEqual(research.map((r) => [r.day, r.kernel]), [[1, "u/studio-research-0"], [2, "u/studio-research-1"], [3, "u/studio-research-2"]]);
+  assert.deepEqual(research.map((r) => [r.day, r.kernel]), [[1, "u/short-research-0"], [2, "u/short-research-1"], [3, "u/short-research-2"]]);
   assert.equal(w.state().started[Object.keys(w.state().started)[0]], 3);
   await w.report(research[0], "done");
   await w.report(research[1], "done");
@@ -232,7 +232,7 @@ test("the day's videos start together and share one GPU session after all their 
   const gpu = w.pushes.filter((r) => r.stage === "gpu");
   assert.equal(gpu.length, 1);
   assert.deepEqual(gpu[0].jobs.map((j) => j.day), [1, 2, 3]);
-  assert.deepEqual([gpu[0].kernel.slice(0, 13), gpu[0].gpuOn, gpu[0].shape, gpu[0].limit], ["u/studio-gpu-", true, undefined, undefined],
+  assert.deepEqual([gpu[0].kernel.slice(0, 12), gpu[0].gpuOn, gpu[0].shape, gpu[0].limit], ["u/short-gpu-", true, undefined, undefined],
     "pushed like a notebook saved in the browser: a machine shape or a time limit put it in a queue for hours");
 });
 
@@ -241,10 +241,10 @@ test("a video's chapters render while the GPU makes the next one, each on its ow
   const [a, b] = await batchToGpu(w);
   await gpuReport(w, a, "stage");
   await gpuReport(w, a, "done", { chapters: 2 });
-  assert.deepEqual(w.pushes.filter((r) => r.stage === "part").map((r) => r.kernel), ["u/studio-render-0-0", "u/studio-render-0-1"]);
+  assert.deepEqual(w.pushes.filter((r) => r.stage === "part").map((r) => r.kernel), ["u/short-render-0-0", "u/short-render-0-1"]);
   assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 1, "the session goes on with the next video");
   await gpuReport(w, b, "done", { chapters: 1 });
-  assert.deepEqual(w.pushes.filter((r) => r.stage === "part").map((r) => r.kernel).at(-1), "u/studio-render-1-0");
+  assert.deepEqual(w.pushes.filter((r) => r.stage === "part").map((r) => r.kernel).at(-1), "u/short-render-1-0");
 });
 
 test("a video whose GPU part fails goes into a second session once the first has finished the others", async () => {
@@ -270,7 +270,7 @@ test("two researches ending at the same moment still lead to one GPU session", a
 
 test("a GPU session that ends without a word sends its unfinished videos into one new session", async () => {
   let dead = false;
-  const w = world({ perDay: 3, status: (url) => (url.includes("studio-gpu") && dead ? "error" : url.includes("studio-gpu") ? "complete" : "running") });
+  const w = world({ perDay: 3, status: (url) => (url.includes("short-gpu") && dead ? "error" : url.includes("short-gpu") ? "complete" : "running") });
   const [a, b, c] = await batchToGpu(w);
   await gpuReport(w, a, "done", { chapters: 1 });
   dead = true;
@@ -300,19 +300,19 @@ test("the daily videos run the code the last smoke film passed; test films run t
   w.kv.set("code_version", "new1");
   w.kv.set("good_version", "good0");
   await w.tick();
-  assert.deepEqual([w.last("research").code, w.last("research").dataset], ["good0", "history-studio-code-good"]);
+  assert.deepEqual([w.last("research").code, w.last("research").dataset], ["good0", "history-short-code-good"]);
   const t = world();
   t.kv.set("code_version", "new1");
   t.kv.set("good_version", "good0");
   await t.call("/start", { day: 0, title: "A test", subject: "x", minutes: 8 });
-  assert.deepEqual([t.last("research").code, t.last("research").dataset], ["new1", "history-studio-code"]);
+  assert.deepEqual([t.last("research").code, t.last("research").dataset], ["new1", "history-short-code"]);
 });
 
 test("before any smoke film has passed, the daily videos run the newest code", async () => {
   const w = world();
   w.kv.set("code_version", "new1");
   await w.tick();
-  assert.deepEqual([w.last("research").code, w.last("research").dataset], ["new1", "history-studio-code"]);
+  assert.deepEqual([w.last("research").code, w.last("research").dataset], ["new1", "history-short-code"]);
 });
 
 test("a smoke film that gets through every stage marks its code as passed, without Yes or No", async () => {
@@ -342,7 +342,7 @@ test("every GPU session is a kernel of its own, the watch asks Kaggle about that
   const w = world({ status: (url) => { asked.push(url); return "running"; } });
   await toParts(w, 1);
   const first = w.last("gpu").kernel;
-  assert.match(first, /^u\/studio-gpu-[0-9a-f]{8}$/);
+  assert.match(first, /^u\/short-gpu-[0-9a-f]{8}$/);
   const key = `unit:${w.last("gpu").id}:gpu`;
   await w.report(w.last("gpu"), "failed", { error: "boom" });
   assert.notEqual(w.last("gpu").kernel, first, "the retry gets a new kernel name");
@@ -360,7 +360,7 @@ test("a GPU session goes as a notebook saved with Save & Run All, the other stag
 });
 
 test("a GPU session left in Kaggle's queue is sent again under a new name, three times at most", async () => {
-  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+  const w = world({ perDay: 2, status: (url) => (url.includes("short-gpu") ? "queued" : "running") });
   await w.tick();
   for (const r of w.pushes.filter((x) => x.stage === "research")) await w.report(r, "done");
   const first = w.last("gpu").kernel.split("/")[1];
@@ -377,7 +377,7 @@ test("a GPU session left in Kaggle's queue is sent again under a new name, three
   assert.notEqual(gpu[1].kernel.split("/")[1], first);
   assert.equal(gpu[1].jobs.length, 2);
   for (const id of ids) assert.equal(JSON.parse(w.kv.get(`unit:${id}:gpu`)).kernel, gpu[1].kernel.split("/")[1]);
-  assert.match(w.told.at(-1), /sat \d+ min in Kaggle's queue. Sent again as studio-gpu-\w+ \(1 of 3\)/);
+  assert.match(w.told.at(-1), /sat \d+ min in Kaggle's queue. Sent again as short-gpu-\w+ \(1 of 3\)/);
   for (let i = 0; i < 4; i++) { age(31); await w.tick(); }
   assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 4, "three times, then it waits for Kaggle");
   assert.equal(JSON.parse(w.kv.get(`unit:${ids[0]}:gpu`)).state, "pushed", "not failed");
@@ -392,16 +392,16 @@ async function twoWaiting(w) {
 }
 
 test("the daily notebook takes the videos the queued API session holds, and only it is listened to", async () => {
-  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+  const w = world({ perDay: 2, status: (url) => (url.includes("short-gpu") ? "queued" : "running") });
   w.kv.set("good_version", "g1");
   const ids = await twoWaiting(w);
   const api = w.last("gpu");
   const got = await w.call("/claim", { version: "g1" });
-  assert.match(got.message, /started by the notebook studio-gpu-daily for day 1, day 2/);
+  assert.match(got.message, /started by the notebook short-gpu-daily for day 1, day 2/);
   const run = JSON.parse(got.code.match(/RUN = (.*)/)[1]);
-  assert.deepEqual([run.kernel, run.code, run.jobs.length], ["studio-gpu-daily", "g1", 2]);
+  assert.deepEqual([run.kernel, run.code, run.jobs.length], ["short-gpu-daily", "g1", 2]);
   assert.deepEqual(w.deleted, [api.kernel.split("/")[1]], "the API session is deleted");
-  assert.equal(w.kv.get("gpu_kernel"), "studio-gpu-daily");
+  assert.equal(w.kv.get("gpu_kernel"), "short-gpu-daily");
   assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 1, "nothing pushed");
   assert.match(JSON.stringify(await w.report(api, "stage")), /ignored/, "the old session stops itself if it starts");
   const job = { ...run, ...run.jobs[0] };
@@ -434,11 +434,11 @@ test("nothing to claim: no batch, research not done, or a test film", async () =
 });
 
 test("the queue message carries the daily notebook's link, and the daily notebook itself is never requeued", async () => {
-  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+  const w = world({ perDay: 2, status: (url) => (url.includes("short-gpu") ? "queued" : "running") });
   const ids = await twoWaiting(w);
   for (const id of ids) { const k = `unit:${id}:gpu`; w.kv.set(k, JSON.stringify({ ...JSON.parse(w.kv.get(k)), at: Date.now() - 31 * 60e3 })); }
   await w.tick();
-  assert.match(w.told.at(-1), /kaggle.com\/code\/u\/studio-gpu-daily\/edit/);
+  assert.match(w.told.at(-1), /kaggle.com\/code\/u\/short-gpu-daily\/edit/);
   await w.call("/claim", { version: "x" });
   for (const id of ids) { const k = `unit:${id}:gpu`; w.kv.set(k, JSON.stringify({ ...JSON.parse(w.kv.get(k)), at: Date.now() - 31 * 60e3 })); }
   const deleted = w.deleted.length;

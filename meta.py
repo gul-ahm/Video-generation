@@ -25,7 +25,7 @@ from pathlib import Path
 import writer
 
 MODEL = os.getenv("META_MODEL", "gemini-4-argon")
-TASK = "history-studio-youtube-pack"
+TASK = "history-short-youtube-pack"
 STRONG = r"\b(secret|mystery|mysterious|vanished|haunted|truth|real|untold|forgotten|dark|deadly|impossible|shocking|lost|why|how)\b"
 PATTERNS = {
     "a number": lambda t: bool(re.search(r"\d", t)),
@@ -43,6 +43,7 @@ quotes, no "you won't believe" bait. Clickable comes from curiosity and a clear 
 
 Video: {title}
 Length: {minutes} minutes
+The clash it shows on its thumbnail: {clash}
 Chapters: {chapters}
 What the narration says (first lines of each chapter):
 {summary}
@@ -54,7 +55,11 @@ Title patterns in those results (median views with the pattern / without it, how
 {patterns}
 
 Think about what the top titles have in common, what the searcher wants, and which patterns really lift views here
-(a pattern on very few titles is weak evidence). Then return only this JSON:
+(a pattern on very few titles is weak evidence).
+The titles must make a viewer need to click, and be true. On this channel the clash in numbers drew the most views
+by far ("40,000 vs 150,000: The Six Day Battle That Broke the Roman Empire"), a name and a year the fewest: lead with it when
+the film has both numbers, else with the stakes or the turning point. Under 60 characters; no year at the start, no
+"Documentary", no word in all capitals. Put the strongest first and set "best" to it. Then return only this JSON:
 {{"pattern_notes": ["3 to 5 short findings from the research, each with its numbers"],
   "titles": [{{"title": "under 70 characters, the key name early", "pattern": "which pattern it uses",
               "why": "one line, tied to the research"}}],
@@ -185,8 +190,12 @@ def pack(folder, script=None, starts=None, credits=()):
     found = research(topic, folder)
     words = sum(len(shot[2].split()) for c in script["chapters"] for shot in c["shots"])
     first = lambda c: " ".join(writer.sentences(" ".join(s[2] for s in c["shots"]))[:2])
+    spec = folder / "research" / "thumbnail.json"
+    spec = json.loads(spec.read_text()) if spec.exists() else {}
+    clash = (f"{spec['left']['number']} {spec['left']['label'].lower()} vs {spec['right']['number']} "
+             f"{spec['right']['label'].lower()}") if spec.get("left") and spec.get("right") else "none"
     prompt = PROMPT.format(
-        title=script["title"], topic=topic, minutes=round(words / 188) or "?",
+        clash=clash, title=script["title"], topic=topic, minutes=round(words / 188) or "?",
         chapters=", ".join(c["title"] for c in script["chapters"]),
         summary="\n".join(f"- {c['title']}: {first(c)}" for c in script["chapters"]),
         count=len(found["videos"]),

@@ -13,7 +13,7 @@
   python cloud.py check 10                     only the picture check, on the test film's first 10 pictures (minutes)
   python cloud.py send output/<folder>         put a folder made on the Mac on Drive, so a later stage can continue it
   python cloud.py worker                       put the Cloudflare worker up (daily start, Telegram Yes and No)
-  python cloud.py daily                        put up the notebook studio-gpu-daily (cloud/daily_gpu.py), the day's
+  python cloud.py daily                        put up the notebook short-gpu-daily (cloud/daily_gpu.py), the day's
                                                GPU session that Kaggle starts itself; set its schedule in the browser
 
 Run sync again after changing the code, the voice, the music or a key.
@@ -68,7 +68,7 @@ def dataset(name, tgz, file=None):
     """A new version of a dataset, checked until Kaggle lists it. The kaggle tool once said ok for a code version that
     never appeared, and the kernels of a whole test film ran the code from before."""
     me = push.user()
-    slug, start = f"{me}/history-studio-{name}", datetime.now(timezone.utc) - timedelta(seconds=30)
+    slug, start = f"{me}/history-short-{name}", datetime.now(timezone.utc) - timedelta(seconds=30)
     with tempfile.TemporaryDirectory() as d:
         Path(d, file or f"{name}.tgz").write_bytes(Path(tgz).read_bytes())
         Path(d, "dataset-metadata.json").write_text(json.dumps({"id": slug, "title": slug.split("/")[1],
@@ -169,7 +169,7 @@ def sync():
         for name, paths, extra in (("code", CODE, [(Path(d, "VERSION"), "VERSION")]), ("assets", ASSETS, []),
                                    ("secrets", [], secrets)):
             if done.get(name) == now[name]:
-                print(f"  history-studio-{name}: unchanged, not uploaded", flush=True)
+                print(f"  history-short-{name}: unchanged, not uploaded", flush=True)
                 continue
             pack(paths, f"{d}/{name}.tgz", extra)
             dataset(name, f"{d}/{name}.tgz")
@@ -225,13 +225,13 @@ def smoke():
 
 
 def promote():
-    """The code that passed the smoke film into history-studio-code-good, which the daily videos run."""
+    """The code that passed the smoke film into history-short-code-good, which the daily videos run."""
     import worker
     cf = worker.Cloudflare()
     space, version = cf.kv(), stamp()
     if cf.get(space, "smoke_passed") != version:
         raise SystemExit(f"the code here ({version}) is not the code the last smoke film passed; run: python cloud.py smoke")
-    wait_idle("the promote")  # a daily video running now checks history-studio-code-good
+    wait_idle("the promote")  # a daily video running now checks history-short-code-good
     with tempfile.TemporaryDirectory() as d:
         Path(d, "VERSION").write_text(version)
         pack(CODE, f"{d}/code.tgz", [(Path(d, "VERSION"), "VERSION")])
@@ -252,7 +252,7 @@ def send(folder):
 
 
 def daily():
-    """The notebook studio-gpu-daily, pushed once; Kaggle then runs it on the schedule set in its editor. Pushing runs
+    """The notebook short-gpu-daily, pushed once; Kaggle then runs it on the schedule set in its editor. Pushing runs
     it now too: with no video waiting it only says so and ends."""
     user = push.user()
     with tempfile.TemporaryDirectory() as d:
@@ -261,16 +261,16 @@ def daily():
         Path(d, "daily.ipynb").write_text(json.dumps({"nbformat": 4, "nbformat_minor": 4, "cells": [cell], "metadata": {
             "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}}}))
         Path(d, "kernel-metadata.json").write_text(json.dumps({
-            "id": f"{user}/studio-gpu-daily", "title": "studio-gpu-daily", "code_file": "daily.ipynb",
+            "id": f"{user}/short-gpu-daily", "title": "short-gpu-daily", "code_file": "daily.ipynb",
             "language": "python", "kernel_type": "notebook", "is_private": True, "enable_gpu": True,
             "enable_tpu": False, "enable_internet": True,
-            "dataset_sources": [f"{user}/history-studio-{x}" for x in ("code-good", "assets", "secrets")]}))
+            "dataset_sources": [f"{user}/history-short-{x}" for x in ("code-good", "assets", "secrets")]}))
         out = subprocess.run([str(Path(sys.executable).parent / "kaggle"), "kernels", "push", "-p", d],
                              capture_output=True, text=True)
     print(" ", (out.stdout + out.stderr).strip()[-400:], flush=True)
     if out.returncode:
         raise SystemExit("daily: the push failed")
-    print(f"  now open https://www.kaggle.com/code/{user}/studio-gpu-daily/edit and set its schedule (daily)", flush=True)
+    print(f"  now open https://www.kaggle.com/code/{user}/short-gpu-daily/edit and set its schedule (daily)", flush=True)
 
 
 def check(n):
@@ -281,11 +281,11 @@ def check(n):
         run = {**push.job(title, 8, subject=subject, day=0), "stage": "check", "limit": n,
                "code": json.loads((ROOT / ".sync.json").read_text())["code"]}
         Path(d, "kernel.py").write_text((ROOT / "cloud" / "kernel.py").read_text().replace("__RUN__", json.dumps(run)))
-        ref = f"{push.user()}/studio-check"
+        ref = f"{push.user()}/short-check"
         Path(d, "kernel-metadata.json").write_text(json.dumps({
-            "id": ref, "title": "studio-check", "code_file": "kernel.py", "language": "python", "kernel_type": "script",
+            "id": ref, "title": "short-check", "code_file": "kernel.py", "language": "python", "kernel_type": "script",
             "is_private": True, "enable_gpu": True, "enable_internet": True, "competition_sources": [],
-            "kernel_sources": [], "dataset_sources": [f"{push.user()}/history-studio-{x}" for x in ("code", "assets", "secrets")]}))
+            "kernel_sources": [], "dataset_sources": [f"{push.user()}/history-short-{x}" for x in ("code", "assets", "secrets")]}))
         kg = push.kaggle()
         subprocess.run([kg, "kernels", "push", "-p", d], check=True)
         for _ in range(120):
