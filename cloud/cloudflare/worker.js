@@ -20,6 +20,7 @@
 // State lives in KV: "state", "plan", "kernel" (cloud/kernel.py), "settings", "job:<id>", "await".
 // The Kaggle kernels report back on /hook with the shared secret; cloud.py uses /start and /tick.
 
+const KEEP_DAYS = 3;  // days a finished film's files stay on Drive
 const SLOTS = ["11:00"];  // New York time (9:30 pm India): one 8 minute film a day while the short format proves itself
 const FIXED = ["Paid promotion: No", "Altered or synthetic content (AI): No"];
 
@@ -660,6 +661,7 @@ async function watch(env, s) {
 
 async function tick(env) {
   await uploadsWaiting(env);
+  await sweepDrive(env).catch((err) => console.log("sweep:", String(err)));
   const s = await state(env);
   if (s.batch) {
     const before = JSON.stringify(s);
@@ -815,12 +817,45 @@ async function note(env, who, text) {
   }
 }
 
-async function driveWrite(env, name, text) {
+async function driveAuth(env) {
   const t = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST", body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
       refresh_token: env.GOOGLE_REFRESH_TOKEN, grant_type: "refresh_token" }),
   }).then((r) => r.json());
-  const auth = { Authorization: `Bearer ${t.access_token}` };
+  return { Authorization: `Bearer ${t.access_token}` };
+}
+
+// A film's files on Drive (the job folder, the chapters, the film) go KEEP_DAYS after it was made, once it is on
+// YouTube or was turned down: a film is 1 to 3 GB there and the folder only ever grew. One film a tick keeps the
+// worker under Cloudflare's 50 requests a run.
+async function sweepDrive(env) {
+  if (!env.GOOGLE_REFRESH_TOKEN) return;
+  const old = Date.now() - KEEP_DAYS * 86400e3;
+  let job = null;
+  for (const k of (await env.KV.list({ prefix: "job:" })).keys) {
+    const j = await get(env, k.name, null);
+    const finished = ["scheduled", "rejected"].includes(j?.status) || (j?.run?.smoke && j.status === "ready");
+    if (finished && !j.swept && Date.parse(j.ready || j.started) < old) { job = j; break; }
+  }
+  if (!job) return;
+  const auth = await driveAuth(env);
+  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and ` +
+    `(name contains 'short_job_${job.id}' or name contains 'short_${job.id}')`;
+  const files = (await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true` +
+    `&pageSize=100&fields=files(id,name,size)&q=${encodeURIComponent(q)}`, { headers: auth }).then((r) => r.json())).files || [];
+  let bytes = 0;
+  for (const f of files) {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?supportsAllDrives=true`, { method: "DELETE", headers: auth });
+    if (!r.ok && r.status !== 404) throw new Error(`Drive delete ${f.name}: ${r.status}`);
+    bytes += Number(f.size || 0);
+  }
+  await put(env, `job:${job.id}`, { ...job, swept: new Date().toISOString() });
+  if (files.length) await say(env, `Drive: ${files.length} files of "${job.best || job.title}" deleted ` +
+    `(${(bytes / 1e9).toFixed(1)} GB), ${KEEP_DAYS} days after it was made. ${job.youtube ? "It stays on YouTube." : ""}`);
+}
+
+async function driveWrite(env, name, text) {
+  const auth = await driveAuth(env);
   let id = await env.KV.get(`drive:${name}`);
   if (!id) {
     const q = `name = '${name}' and '${env.DRIVE_FOLDER_ID}' in parents and trashed = false`;
