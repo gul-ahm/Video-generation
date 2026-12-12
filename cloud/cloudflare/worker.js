@@ -825,9 +825,10 @@ async function driveAuth(env) {
   return { Authorization: `Bearer ${t.access_token}` };
 }
 
-// A film's files on Drive (the job folder, the chapters, the film) go KEEP_DAYS after it was made, once it is on
-// YouTube or was turned down: a film is 1 to 3 GB there and the folder only ever grew. One film a tick keeps the
-// worker under Cloudflare's 50 requests a run.
+// A film's raw files on Drive (job_<id>: the job folder with voice and pictures, the chapters, the picture check) go
+// KEEP_DAYS after it was made, once it is on YouTube or was turned down: they are 1 to 3 GB a film and the folder
+// only ever grew. The film itself, its thumbnail, subtitles and YouTube pack stay. One film a tick keeps the worker
+// under Cloudflare's 50 requests a run.
 async function sweepDrive(env) {
   if (!env.GOOGLE_REFRESH_TOKEN) return;
   const old = Date.now() - KEEP_DAYS * 86400e3;
@@ -839,8 +840,7 @@ async function sweepDrive(env) {
   }
   if (!job) return;
   const auth = await driveAuth(env);
-  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and ` +
-    `(name contains 'short_job_${job.id}' or name contains 'short_${job.id}')`;
+  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and name contains 'short_job_${job.id}'`;
   const files = (await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true` +
     `&pageSize=100&fields=files(id,name,size)&q=${encodeURIComponent(q)}`, { headers: auth }).then((r) => r.json())).files || [];
   let bytes = 0;
@@ -850,8 +850,8 @@ async function sweepDrive(env) {
     bytes += Number(f.size || 0);
   }
   await put(env, `job:${job.id}`, { ...job, swept: new Date().toISOString() });
-  if (files.length) await say(env, `Drive: ${files.length} files of "${job.best || job.title}" deleted ` +
-    `(${(bytes / 1e9).toFixed(1)} GB), ${KEEP_DAYS} days after it was made. ${job.youtube ? "It stays on YouTube." : ""}`);
+  if (files.length) await say(env, `Drive: the raw files of "${job.best || job.title}" deleted (${files.length} files, ` +
+    `${(bytes / 1e9).toFixed(1)} GB), ${KEEP_DAYS} days after it was made. The final film stays on Drive.`);
 }
 
 async function driveWrite(env, name, text) {

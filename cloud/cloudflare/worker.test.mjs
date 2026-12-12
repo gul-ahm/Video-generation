@@ -585,7 +585,7 @@ test("a day started by hand leaves the retry list, so the next batch does not ma
   assert.deepEqual(JSON.parse(w.kv.get("state")).retry, [2]);
 });
 
-test("a film's Drive files go three days after it was made, once it is on YouTube, one film a tick", async () => {
+test("a film's raw Drive files go three days after it was made, once it is on YouTube; the film stays", async () => {
   const w = world();
   Object.assign(w.env, { GOOGLE_REFRESH_TOKEN: "r", GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "x", DRIVE_FOLDER_ID: "F" });
   const asked = [], gone = [];
@@ -597,7 +597,7 @@ test("a film's Drive files go three days after it was made, once it is on YouTub
     if (url.includes("drive/v3/files?")) {
       asked.push(decodeURIComponent(url));
       return new Response(JSON.stringify({ files: [{ id: "t", name: "short_job_old-film.tgz", size: "2000000000" },
-                                                  { id: "m", name: "short_old-film.mp4", size: "500000000" }] }));
+                                                  { id: "c", name: "short_job_old-film_ch0.mp4", size: "500000000" }] }));
     }
     return real(url, o);
   };
@@ -607,11 +607,11 @@ test("a film's Drive files go three days after it was made, once it is on YouTub
   w.kv.set("job:waiting", JSON.stringify({ id: "waiting", title: "Waiting", status: "ready", ready: days(9) }));
   w.kv.set("state", JSON.stringify({ ...w.state(), paused: true }));
   await w.tick();
-  assert.deepEqual(gone, ["t", "m"]);
-  assert.match(asked[0], /name contains 'short_job_old-film' or name contains 'short_old-film'/);
+  assert.deepEqual(gone, ["t", "c"]);
+  assert.match(asked[0], /name contains 'short_job_old-film'$/, "only the raw files: short_old-film.mp4 is never asked for");
   assert.ok(JSON.parse(w.kv.get("job:old-film")).swept);
-  assert.match(w.told.at(-1), /2 files of "Old film" deleted \(2\.5 GB\), 3 days after it was made\. It stays on YouTube/);
+  assert.match(w.told.at(-1), /raw files of "Old film" deleted \(2 files, 2\.5 GB\), 3 days after it was made\. The final film stays/);
   await w.tick();
-  assert.deepEqual(gone, ["t", "m"], "a film made yesterday and one still waiting for its Yes keep their files");
+  assert.deepEqual(gone, ["t", "c"], "a film made yesterday and one still waiting for its Yes keep their files");
   globalThis.fetch = real;
 });
