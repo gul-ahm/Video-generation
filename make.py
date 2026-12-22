@@ -389,8 +389,17 @@ def lit(ch, plan):
 # a picture stays on screen for about this many spoken words (188 a minute: about 6 seconds); a longer beat gets a
 # second and third view of its scene. One picture per 40 word beat held 13 seconds and drifted off the sentence.
 WORDS_PER_PICTURE = int(os.getenv("WORDS_PER_PICTURE", "22"))  # 18 gave day 6 12.4 pictures a minute (at most 12)
-VIEWS = ("the same moment from another angle, closer", "the same scene from further away, wide")
+VIEWS = ("the same moment from another angle, closer", "the same scene from further away, wide",
+         "a detail of the same moment up close: hands, faces, weapons")
 PER_MINUTE = 11.5  # pictures a chapter may draw a minute (qa: different pictures per minute, at most 12)
+
+
+def pace():
+    """(words a picture stays for, pictures a minute). A film told in pictures cuts to a new picture about every
+    2 seconds: 30 a minute, each sentence its own scene and the rest of its seconds other angles of that scene."""
+    if PICTURES_ONLY():
+        return 6, float(os.getenv("PICTURES_PER_MINUTE", "30"))
+    return WORDS_PER_PICTURE, PER_MINUTE
 UNREAD_MAX = 0.1  # share of pictures the vision API may leave unanswered before the check waits for it
 REDRAW_FLOOR = 0.4  # under this share fit at the first look, a redraw cannot save the film (good films: 62% and up)
 SOURCE_MAX = float(os.getenv("SOURCE_MAX", "4.5"))  # an article fills the screen this long, then the beat's picture
@@ -417,6 +426,7 @@ def pictures_of(ch, plan, skip=()):
     draws its own picture for the time after the article."""
     clips = os.getenv("CLIPS", "1") == "1" and os.getenv("CLOUD") != "1" and not PICTURES_ONLY()
     beats, lengths = [], ch.get("lengths")
+    words, per_minute = pace()
     for i, (p, shot) in enumerate(zip(lit(ch, plan), ch["shots"])):
         if not p or i in skip:
             continue
@@ -429,9 +439,9 @@ def pictures_of(ch, plan, skip=()):
             if not p:
                 continue
         need = min(3, math.ceil(lengths[i] / SAME_MAX)) if lengths else 1  # a slowly spoken beat: one every SAME_MAX
-        beats.append([p, i, shot, need, max(1, min(3, max(need, -(-shot[1] // WORDS_PER_PICTURE))))])
+        beats.append([p, i, shot, need, max(1, min(len(VIEWS) + 1, max(need, -(-shot[1] // words))))])
     if lengths:  # the views a long sentence adds come off the quickest beats first (day 13: 12.01 pictures a minute)
-        budget = int(PER_MINUTE * sum(lengths) / 60)
+        budget = int(per_minute * sum(lengths) / 60)
         while sum(b[4] for b in beats) > budget:
             spare = [b for b in beats if b[4] > b[3]]
             if not spare:

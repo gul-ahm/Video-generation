@@ -331,6 +331,7 @@ class Checks(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DOC_SUBJECT": "Fall of Constantinople, 1453", "STYLE": "documentary"}):
             self.assertNotIn("cannon", visuals.style()[2])  # the Ottomans had them
 
+    @mock.patch.dict(os.environ, {"PICTURES_ONLY": "0"})  # the film with proof cards
     def test_a_long_beat_gets_more_than_one_picture_and_an_article_beat_keeps_its_own(self):
         import make
         ch = {"shots": [("Wide shot of the camp", 50, "fifty words", ["pose"]),
@@ -776,9 +777,20 @@ class Checks(unittest.TestCase):
                     mock.patch.dict(os.environ, {"CLIPS": "1", "POSES": "0", "PICTURES_ONLY": "1"}):
                 shots, _, _ = make.timeline(ch, 16.0, words, folder, plan)
             self.assertTrue(all(x[0].suffix == ".jpg" for x in shots), "every shot is a drawn picture")
-            self.assertEqual({x[0].name for x in shots}, {"pic0.jpg", "pic1.jpg", "pic2.jpg"})
+            self.assertEqual({x[0].name for x in shots}, {f"pic{k}.jpg" for k in range(6)})  # 4 views and 2
             with mock.patch.dict(os.environ, {"PICTURES_ONLY": "1"}):
                 self.assertEqual(qa.misses({"full screen cards per minute": 0.0, "time with caption or card (%)": 5.0}), [])
+
+    def test_a_film_in_pictures_draws_about_thirty_a_minute(self):
+        import make
+        ch = {"shots": [(f"Scene {k}", 30, f"beat {k}", []) for k in range(10)], "lengths": [6.0] * 10}
+        with mock.patch.dict(os.environ, {"PICTURES_ONLY": "1", "CLIPS": "0"}):
+            pics = make.pictures_of(ch, None)
+        self.assertEqual(len(pics), 30, "a minute of narration, thirty pictures")
+        self.assertEqual(len({p for p, _, _ in pics}), 30, "no picture drawn twice")
+        self.assertEqual({i for _, i, _ in pics}, set(range(10)), "every sentence its own scene")
+        with mock.patch.dict(os.environ, {"PICTURES_ONLY": "0", "CLIPS": "0"}):
+            self.assertLessEqual(len(make.pictures_of(ch, None)), 11)
 
     def test_the_report_measures_all_fifteen_on_a_real_video(self):
         import subprocess
