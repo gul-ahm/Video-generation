@@ -20,7 +20,9 @@
 // State lives in KV: "state", "plan", "kernel" (cloud/kernel.py), "settings", "job:<id>", "await".
 // The Kaggle kernels report back on /hook with the shared secret; cloud.py uses /start and /tick.
 
-const SLOTS = ["11:00", "17:30"];  // New York time
+const KEEP_DAYS = 3;  // days a finished film's raw files stay on Drive
+// one film published a day; the day's other two wait their turn, a stock for the weeks the GPU hours run out
+const SLOTS = ["11:00"];  // New York time
 const FIXED = ["Paid promotion: No", "Altered or synthetic content (AI): No"];
 
 const SETTINGS = [
@@ -41,7 +43,7 @@ const HELP = `History Studio
 /day N  start day N now
 /pause  stop the automatic start, /resume  start it again (/resume 2 goes on from day 2)
 /hold  stop the batch's videos where they are, while nothing of theirs runs on Kaggle; they come first next batch
-/perday N  videos a day (now 4), /starthour H  when the day's videos begin, India time (now 6)
+/perday N  videos made a day (now 3), /starthour H  when the day's videos begin, India time (now 6)
 /settings  choose the upload settings (/settings reset to choose again)
 /ready  the videos waiting for Yes or No, with the buttons again
 /undo  take back the last Yes`;
@@ -91,7 +93,7 @@ export default {
 const get = async (env, key, fallback) => JSON.parse((await env.KV.get(key)) || "null") ?? fallback;
 const put = (env, key, value) => env.KV.put(key, JSON.stringify(value));
 // a new object each time: one shared default had its counters filled by every later read
-const fresh = () => ({ next_day: 1, paused: true, batch: null, last_slot: null, per_day: 4, start_hour: 6, started: {},
+const fresh = () => ({ next_day: 1, paused: true, batch: null, last_slot: null, per_day: 3, start_hour: 6, started: {},
                        tries: {}, retry: [], gpu: {}, gpu_start: {}, told: null });
 async function state(env) {
   const s = { ...fresh(), ...(await get(env, "state", {})) };
@@ -660,6 +662,7 @@ async function watch(env, s) {
 
 async function tick(env) {
   await uploadsWaiting(env);
+  await sweepDrive(env).catch((err) => console.log("sweep:", String(err)));
   const s = await state(env);
   if (s.batch) {
     const before = JSON.stringify(s);
@@ -815,12 +818,45 @@ async function note(env, who, text) {
   }
 }
 
-async function driveWrite(env, name, text) {
+async function driveAuth(env) {
   const t = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST", body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
       refresh_token: env.GOOGLE_REFRESH_TOKEN, grant_type: "refresh_token" }),
   }).then((r) => r.json());
-  const auth = { Authorization: `Bearer ${t.access_token}` };
+  return { Authorization: `Bearer ${t.access_token}` };
+}
+
+// A film's raw files on Drive (job_<id>: the job folder with voice and pictures, the chapters, the picture check) go
+// KEEP_DAYS after it was made, once it is on YouTube or was turned down: they are 1 to 3 GB a film and the folder
+// only ever grew. The film itself, its thumbnail, subtitles and YouTube pack stay. One film a tick keeps the worker
+// under Cloudflare's 50 requests a run.
+async function sweepDrive(env) {
+  if (!env.GOOGLE_REFRESH_TOKEN) return;
+  const old = Date.now() - KEEP_DAYS * 86400e3;
+  let job = null;
+  for (const k of (await env.KV.list({ prefix: "job:" })).keys) {
+    const j = await get(env, k.name, null);
+    const finished = ["scheduled", "rejected"].includes(j?.status) || (j?.run?.smoke && j.status === "ready");
+    if (finished && !j.swept && Date.parse(j.ready || j.started) < old) { job = j; break; }
+  }
+  if (!job) return;
+  const auth = await driveAuth(env);
+  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and name contains 'job_${job.id}'`;
+  const files = (await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true` +
+    `&pageSize=100&fields=files(id,name,size)&q=${encodeURIComponent(q)}`, { headers: auth }).then((r) => r.json())).files || [];
+  let bytes = 0;
+  for (const f of files) {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?supportsAllDrives=true`, { method: "DELETE", headers: auth });
+    if (!r.ok && r.status !== 404) throw new Error(`Drive delete ${f.name}: ${r.status}`);
+    bytes += Number(f.size || 0);
+  }
+  await put(env, `job:${job.id}`, { ...job, swept: new Date().toISOString() });
+  if (files.length) await say(env, `Drive: the raw files of "${job.best || job.title}" deleted (${files.length} files, ` +
+    `${(bytes / 1e9).toFixed(1)} GB), ${KEEP_DAYS} days after it was made. The final film stays on Drive.`);
+}
+
+async function driveWrite(env, name, text) {
+  const auth = await driveAuth(env);
   let id = await env.KV.get(`drive:${name}`);
   if (!id) {
     const q = `name = '${name}' and '${env.DRIVE_FOLDER_ID}' in parents and trashed = false`;

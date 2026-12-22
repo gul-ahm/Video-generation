@@ -538,6 +538,7 @@ test("a day tried again keeps its GPU stage and rendered chapters: only the miss
   assert.equal(w.pushes.filter((p) => p.stage === "gpu").length, before.gpu, "day 15: no second picture check");
   assert.deepEqual(w.pushes.filter((p) => p.stage === "part").slice(before.parts).map((p) => p.part), [1]);
   await w.report(w.last("part", 1), "done");
+  await w.tick();  // finished in the same millisecond as part 2, the watch pushes the join
   assert.equal(w.pushes.filter((r) => r.stage === "join").length, 1);
   assert.match(w.told.find((t) => t.includes("rendered chapters")), /Day 1 keep their voice, pictures and rendered chapters/);
 });
@@ -582,4 +583,35 @@ test("a day started by hand leaves the retry list, so the next batch does not ma
   w.kv.set("state", JSON.stringify({ ...s, retry: [2, 3] }));
   await w.call("/start", { day: 3, from: "parts", chapters: 6, done: [0, 1, 2, 3, 4] });
   assert.deepEqual(JSON.parse(w.kv.get("state")).retry, [2]);
+});
+
+test("a film's raw Drive files go three days after it was made, once it is on YouTube; the film stays", async () => {
+  const w = world();
+  Object.assign(w.env, { GOOGLE_REFRESH_TOKEN: "r", GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "x", DRIVE_FOLDER_ID: "F" });
+  const asked = [], gone = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, o = {}) => {
+    url = String(url);
+    if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "a" }));
+    if (url.includes("drive/v3/files/") && o.method === "DELETE") { gone.push(url.split("/files/")[1].split("?")[0]); return new Response(null, { status: 204 }); }
+    if (url.includes("drive/v3/files?")) {
+      asked.push(decodeURIComponent(url));
+      return new Response(JSON.stringify({ files: [{ id: "t", name: "job_old-film.tgz", size: "2000000000" },
+                                                  { id: "c", name: "job_old-film_ch0.mp4", size: "500000000" }] }));
+    }
+    return real(url, o);
+  };
+  const days = (n) => new Date(Date.now() - n * 86400e3).toISOString();
+  w.kv.set("job:old-film", JSON.stringify({ id: "old-film", title: "Old film", status: "scheduled", ready: days(4), youtube: "https://youtu.be/v" }));
+  w.kv.set("job:new-film", JSON.stringify({ id: "new-film", title: "New film", status: "scheduled", ready: days(1) }));
+  w.kv.set("job:waiting", JSON.stringify({ id: "waiting", title: "Waiting", status: "ready", ready: days(9) }));
+  w.kv.set("state", JSON.stringify({ ...w.state(), paused: true }));
+  await w.tick();
+  assert.deepEqual(gone, ["t", "c"]);
+  assert.match(asked[0], /name contains 'job_old-film'$/, "only the raw files: the final film is never asked for");
+  assert.ok(JSON.parse(w.kv.get("job:old-film")).swept);
+  assert.match(w.told.at(-1), /raw files of "Old film" deleted \(2 files, 2\.5 GB\), 3 days after it was made\. The final film stays/);
+  await w.tick();
+  assert.deepEqual(gone, ["t", "c"], "a film made yesterday and one still waiting for its Yes keep their files");
+  globalThis.fetch = real;
 });
