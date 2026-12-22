@@ -395,10 +395,11 @@ PER_MINUTE = 11.5  # pictures a chapter may draw a minute (qa: different picture
 
 
 def pace():
-    """(words a picture stays for, pictures a minute). A film told in pictures cuts to a new picture about every
-    2 seconds: 30 a minute, each sentence its own scene and the rest of its seconds other angles of that scene."""
+    """(words a picture stays for, pictures a minute). A film told in pictures draws one picture for each scene,
+    made from that scene's own words, so the voice and the picture say the same thing; a scene spoken longer than
+    SAME_MAX gets another angle of the same moment, never a picture of something else."""
     if PICTURES_ONLY():
-        return 6, float(os.getenv("PICTURES_PER_MINUTE", "30"))
+        return 1000, 14.0
     return WORDS_PER_PICTURE, PER_MINUTE
 UNREAD_MAX = 0.1  # share of pictures the vision API may leave unanswered before the check waits for it
 REDRAW_FLOOR = 0.4  # under this share fit at the first look, a redraw cannot save the film (good films: 62% and up)
@@ -974,7 +975,10 @@ def thumb_spec(folder, s):
             research.thumbnail_spec(s.get("title", folder.name), json.loads(claims.read_text(encoding="utf-8")), spec.parent)
         except (Exception, SystemExit) as err:
             print(f"  thumbnail numbers not chosen ({str(err)[:80]}), the thumbnail keeps the outline's words")
-    return json.loads(spec.read_text(encoding="utf-8")) if spec.exists() else s["thumb"]
+    if spec.exists():
+        return json.loads(spec.read_text(encoding="utf-8"))
+    name = re.split(r"[:?!]| - ", s.get("title", folder.name))[0]  # the battle's name as the poster's big words
+    return {"design": "cinematic", "name": name, "tagline": s["thumb"]}
 
 
 def build(folder):

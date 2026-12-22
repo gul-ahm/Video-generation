@@ -102,6 +102,7 @@ async function state(env) {
   return s;
 }
 
+const MINUTES = 11;         // every film 10 to 12 minutes, whatever the plan says (22 Dec); tests keep their own length
 const GPU_WEEK = 29;        // Kaggle gives 30 GPU hours a week; one is kept spare
 
 // the studio's day: from the start hour in India to the same hour the next day
@@ -155,7 +156,7 @@ async function units(env, job) {
 function newJob(d, slot = 0) {
   const slug = slugOf(d.title);
   return { id: slug.slice(0, 40), day: d.day, title: d.title, status: "running", started: new Date().toISOString(),
-           run: { id: slug.slice(0, 40), title: d.title, minutes: d.minutes || 22, style: "documentary", slug,
+           run: { id: slug.slice(0, 40), title: d.title, minutes: d.day === 0 && d.minutes ? d.minutes : MINUTES, style: "documentary", slug,
                   subject: d.subject || "", day: d.day, slot, ...(d.smoke ? { smoke: true } : {}) },
            chapters: null, feedback: [] };
 }

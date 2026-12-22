@@ -777,20 +777,34 @@ class Checks(unittest.TestCase):
                     mock.patch.dict(os.environ, {"CLIPS": "1", "POSES": "0", "PICTURES_ONLY": "1"}):
                 shots, _, _ = make.timeline(ch, 16.0, words, folder, plan)
             self.assertTrue(all(x[0].suffix == ".jpg" for x in shots), "every shot is a drawn picture")
-            self.assertEqual({x[0].name for x in shots}, {f"pic{k}.jpg" for k in range(6)})  # 4 views and 2
+            self.assertEqual({x[0].name for x in shots}, {"pic0.jpg", "pic1.jpg"})  # one picture for each scene
             with mock.patch.dict(os.environ, {"PICTURES_ONLY": "1"}):
                 self.assertEqual(qa.misses({"full screen cards per minute": 0.0, "time with caption or card (%)": 5.0}), [])
 
-    def test_a_film_in_pictures_draws_about_thirty_a_minute(self):
+    def test_a_film_in_pictures_draws_one_picture_for_each_scene(self):
         import make
-        ch = {"shots": [(f"Scene {k}", 30, f"beat {k}", []) for k in range(10)], "lengths": [6.0] * 10}
+        ch = {"shots": [(f"Scene {k}", 30, f"beat {k}", []) for k in range(9)] + [("The long scene", 40, "beat 9", [])],
+              "lengths": [6.0] * 9 + [12.0]}
         with mock.patch.dict(os.environ, {"PICTURES_ONLY": "1", "CLIPS": "0"}):
             pics = make.pictures_of(ch, None)
-        self.assertEqual(len(pics), 30, "a minute of narration, thirty pictures")
-        self.assertEqual(len({p for p, _, _ in pics}), 30, "no picture drawn twice")
-        self.assertEqual({i for _, i, _ in pics}, set(range(10)), "every sentence its own scene")
-        with mock.patch.dict(os.environ, {"PICTURES_ONLY": "0", "CLIPS": "0"}):
-            self.assertLessEqual(len(make.pictures_of(ch, None)), 11)
+        self.assertEqual([i for _, i, _ in pics], list(range(10)) + [9], "a scene its picture, a long one a second angle")
+        self.assertTrue(pics[-1][0].startswith("The long scene, "), "the second angle shows the same moment")
+
+    def test_every_thumbnail_is_one_of_the_three_designs(self):
+        import make
+        import visuals
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            src = folder / "p.jpg"
+            Image.new("RGB", (1600, 900), (90, 80, 70)).save(src)
+            spec = make.thumb_spec(folder, {"title": "Yarmouk: Six Days That Ended Rome in Syria", "thumb": "Six days?"})
+            self.assertEqual(spec, {"design": "cinematic", "name": "Yarmouk", "tagline": "Six days?"})
+            for s in (spec, "Ships over land?", {"tag": "636 AD", "question": "Who won?"}):
+                with mock.patch.object(visuals, "thumb_cinematic", wraps=visuals.thumb_cinematic) as poster:
+                    visuals.thumbnail(src, s, folder / "t.jpg")
+                poster.assert_called_once()
+                self.assertEqual(Image.open(folder / "t.jpg").size, (1280, 720))
 
     def test_the_report_measures_all_fifteen_on_a_real_video(self):
         import subprocess
@@ -1284,26 +1298,6 @@ class Thumbnail(unittest.TestCase):
             self.assertIn("a Mongol warrior", text)
             self.assertNotIn("painting", avoid, "its own look, not the film's documentary one")
 
-    def test_the_thumbnail_is_drawn_with_numbers_and_without(self):
-        import visuals
-        from PIL import Image
-        with tempfile.TemporaryDirectory() as d:
-            src = Path(d) / "p.jpg"
-            Image.new("RGB", (1600, 900), (90, 80, 70)).save(src)
-            spec = {"tag": "1453", "left": {"number": "21", "label": "year old sultan"},
-                    "right": {"number": "1,123", "label": "year old empire"},
-                    "question": "How did a young man end it?", "highlight": "a young man"}
-            for i, s in enumerate((spec, {"tag": "636 AD", "question": "Who won?"}, "Ships over land?")):
-                visuals.thumbnail(src, s, Path(d) / f"t{i}.jpg")
-                img = Image.open(Path(d) / f"t{i}.jpg")
-                self.assertEqual(img.size, (1280, 720))
-            # the question band is red and its highlighted words yellow, near the bottom of the numbers thumbnail
-            px = Image.open(Path(d) / "t0.jpg").convert("RGB").crop((100, 540, 1180, 620)).getcolors(1 << 20)
-            self.assertTrue(any(r > 200 and g < 40 and b < 40 for _, (r, g, b) in px), "red band")
-            self.assertTrue(any(r > 230 and g > 200 and b < 60 for _, (r, g, b) in px), "yellow words")
-
-
-class Chromium(unittest.TestCase):
     def test_the_browser_libraries_are_tried_three_times_then_chrome_alone(self):
         k = kernel({"stage": "part", "nonce": "n", "id": "d12", "title": "Day 12", "slug": "d12", "day": 12})
         runs = []

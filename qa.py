@@ -38,7 +38,7 @@ TARGETS = {  # name: (low, high, what the reference measured)
 
 # a film told in pictures only has no full screen cards; its words on the pictures are the names and places
 PICTURES = {"full screen cards per minute": (0.0, 4.0, "none: every scene is a drawn picture"),
-            "different pictures per minute": (20.0, 36.0, "about 30: a new picture every 2 seconds"),
+            "different pictures per minute": (4.0, 15.0, "one for each scene, about 10"),
             "time with caption or card (%)": (0.0, 100.0, "only the names and places on the pictures")}
 
 

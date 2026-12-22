@@ -23,8 +23,7 @@ import writer
 SPOKEN = 188
 # beats between two article screenshots; at 1 nearly every other beat was a page and half the film was screenshots
 GAP = int(os.getenv("DOC_SOURCE_GAP", "4"))
-# a film told in pictures gives every sentence its own scene, so a beat is one sentence, not two
-WORDS = int(os.getenv("WORDS_PER_BEAT", "12" if os.getenv("PICTURES_ONLY", "1") == "1" else "22"))
+WORDS = int(os.getenv("WORDS_PER_BEAT", "22"))  # a scene: one sentence or two, and its own picture
 REFERENCE = ("wikipedia.org", "wikisource.org", "britannica.com", "worldhistory.org", "iranicaonline.org")  # one sentence or two per beat, each with its own picture
 
 OUTLINE = """Plan a {minutes} minute documentary: "{title}". It is built only from the research ledger below.
