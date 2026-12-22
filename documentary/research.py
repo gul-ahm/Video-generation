@@ -123,19 +123,28 @@ Return JSON: {{"ok": true, "problems": ["each wrong or unsupported part, with th
 LEDGER
 {ledger}"""
 
-THUMB = """Write the text of the YouTube thumbnail of the documentary "{title}". The design is fixed: two numbers
-face each other (left VS right) with a one to three word label under each, a year tag, and a suspense question.
-- Both numbers must be written in the ledger below exactly as numbers ("21", "1,123", "40,000"). Never round,
-  add up or invent one. Pick the contrast that makes a viewer need to know more: the two armies, a young age against
-  an old empire, ships against one chain, days of a siege against the hours it took to fall.
-- Labels: capitals, at most three words, saying what each number counts ("MUSLIMS", "YEAR OLD SULTAN").
-- tag: the year or era of the event from the ledger, as "636 AD" or "1453".
-- question: four to seven words in capitals ending in "?", asking what the video answers without giving it away.
-  highlight: one to three words of the question in a row, the ones that carry the suspense.
-- claims: the numbers of the ledger lines the two numbers come from.
-Return JSON: {{"tag": "1453", "left": {{"number": "21", "label": "YEAR OLD SULTAN"}},
-"right": {{"number": "1,123", "label": "YEAR OLD EMPIRE"}}, "question": "HOW DID A YOUNG MAN END IT?",
-"highlight": "A YOUNG MAN", "claims": [12, 40]}}
+THUMB = """Design the YouTube thumbnail of the documentary "{title}". Choose the one design that fits what this video
+is about (decide by its story, not by the wording of its title):
+- "cinematic": one decisive battle told as how it was won. A film poster: a small kicker ("BATTLE OF"), the place
+  in huge letters ("AIN JALUT"), the outcome in one line ("HOW THE MAMLUKS CRUSHED THE MONGOLS") and a tagline
+  ("THE BATTLE THAT CHANGED HISTORY"). One dramatic picture of the decisive moment.
+- "versus": two named sides, empires or armies, are the story. One warrior of each side stands at the two edges;
+  the year on a tag, "LEFT VS. RIGHT" on a paper strip and the battle's name on a band ("THE BATTLE OF AIN JALUT").
+- "painting": a commander's life, a siege, a long campaign or an era, where the name and the year draw the viewer.
+  An old oil painting of the scene with the name ("BATTLE OF YARMOUK", "THE SIEGE OF CONSTANTINOPLE") and the year.
+Rules:
+- Every word must be true to the ledger below: the winner named must be the winner, the year the ledger's year.
+- tag: the year as the ledger writes it ("636", "1260"); leave it empty when the ledger gives none.
+- kicker at most 3 words, name at most 3 words, line at most 7 words, tagline at most 6 words, all capitals.
+- Pictures in English, for an image model, with no writing in them: "picture" is the scene (cinematic and
+  painting): who, doing what, where, the light. For versus, "left_picture" and "right_picture" are one warrior of
+  each side alone, full figure, in the armour and clothes of that army and that century, the left one facing right
+  and the right one facing left.
+- claims: the numbers of the ledger lines the year and the outcome come from.
+Return JSON: {{"design": "cinematic", "tag": "1260", "kicker": "BATTLE OF", "name": "AIN JALUT",
+"line": "HOW THE MAMLUKS CRUSHED THE MONGOLS", "tagline": "THE BATTLE THAT CHANGED HISTORY", "left": "", "right": "",
+"picture": "...", "left_picture": "", "right_picture": "", "claims": [12, 40]}}
+(versus fills left, right, line, left_picture and right_picture; painting fills name, tag and picture.)
 {problem}
 LEDGER
 {ledger}"""
@@ -456,9 +465,9 @@ def stated(number, claims):
 
 
 def thumbnail_spec(title, claims, folder):
-    """research/thumbnail.json: the words of the thumbnail (visuals.thumbnail draws them). The two numbers must be
-    written in the claims they cite, or the thumbnail keeps only its year and its question: a number on the
-    thumbnail that the sources do not give would make the whole video look false."""
+    """research/thumbnail.json: the design of the thumbnail for this kind of video and its words (visuals.thumbnail
+    draws them), with the prompts of its own pictures. A year the claims do not write is asked for again, then left
+    off: a wrong year on the thumbnail would make the whole video look false."""
     out = folder / "thumbnail.json"
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))
@@ -467,14 +476,15 @@ def thumbnail_spec(title, claims, folder):
     for _ in range(2):
         got = writer.llm(THUMB.format(title=title, ledger=ledger, problem=problem), as_json=True, temp=0.4)
         cited = [by_id[i] for i in got.get("claims", []) if i in by_id] or claims
-        bad = [side["number"] for side in (got.get("left") or {}, got.get("right") or {})
-               if not side.get("number") or not stated(side["number"], cited)]
-        if not bad:
+        year = re.sub(r"\D", "", got.get("tag") or "")
+        if got.get("design") in ("cinematic", "versus", "painting") and (not year or stated(year, cited)):
             break
-        problem = f"Your last answer used {', '.join(map(str, bad))}, which the claims you cited do not state. Use numbers they write."
+        problem = (f"Your last answer had the year {got.get('tag')}, which the claims you cited do not write. Use their year "
+                   "or leave tag empty." if year else 'design must be "cinematic", "versus" or "painting".')
     else:
-        writer.say(f"thumbnail: no two numbers the ledger states ({', '.join(map(str, bad))}); year and question only")
-        got = {k: got.get(k) for k in ("tag", "question", "highlight")}
+        writer.say(f"thumbnail: the year {got.get('tag')} is not in the claims; left off")
+        got = {**got, "tag": ""}
+    got["design"] = got.get("design") if got.get("design") in ("cinematic", "versus", "painting") else "painting"
     out.write_text(json.dumps(got, ensure_ascii=False, indent=1), encoding="utf-8")
     return got
 

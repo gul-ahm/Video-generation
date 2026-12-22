@@ -1204,20 +1204,45 @@ class Thumbnail(unittest.TestCase):
         self.assertFalse(research.stated("12", self.claims), "a part of 1123 is not 12")
         self.assertFalse(research.stated("many", self.claims))
 
-    def test_numbers_the_claims_do_not_state_are_asked_again_then_left_off(self):
+    def test_a_year_the_claims_do_not_write_is_asked_again_then_left_off(self):
         research = self.research()
-        good = {"tag": "1453", "left": {"number": "21", "label": "YEAR OLD SULTAN"},
-                "right": {"number": "1,123", "label": "YEAR OLD EMPIRE"}, "question": "HOW DID A YOUNG MAN END IT?",
-                "highlight": "A YOUNG MAN", "claims": [1, 2]}
-        wrong = {**good, "right": {"number": "80,000", "label": "OTTOMANS"}}
+        good = {"design": "painting", "tag": "1453", "name": "THE FALL OF CONSTANTINOPLE", "picture": "walls", "claims": [1]}
+        wrong = {**good, "tag": "1452"}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(research.writer, "llm", side_effect=[wrong, good]) as llm:
             self.assertEqual(research.thumbnail_spec("Constantinople", self.claims, Path(d)), good)
-            self.assertIn("80,000", llm.call_args_list[1].args[0], "the second ask says which number was not stated")
+            self.assertIn("1452", llm.call_args_list[1].args[0], "the second ask says which year was not written")
         with tempfile.TemporaryDirectory() as d, mock.patch.object(research.writer, "llm", side_effect=[wrong, wrong]), \
                 mock.patch.object(research.writer, "say"):
             got = research.thumbnail_spec("Constantinople", self.claims, Path(d))
-            self.assertEqual(got, {"tag": "1453", "question": "HOW DID A YOUNG MAN END IT?", "highlight": "A YOUNG MAN"})
+            self.assertEqual(got, {**good, "tag": ""})
             self.assertEqual(json.loads((Path(d) / "thumbnail.json").read_text()), got, "kept, not asked again")
+
+    def test_each_design_is_drawn_and_asks_for_its_own_pictures(self):
+        import make
+        import visuals
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "p.jpg"
+            Image.new("RGB", (1600, 900), (120, 100, 80)).save(src)
+            specs = [{"design": "cinematic", "kicker": "BATTLE OF", "name": "AIN JALUT", "line": "HOW THE MAMLUKS CRUSHED THE MONGOLS",
+                      "tagline": "THE BATTLE THAT CHANGED HISTORY"},
+                     {"design": "versus", "tag": "1260", "left": "MONGOLS", "right": "MAMLUKS", "line": "THE BATTLE OF AIN JALUT"},
+                     {"design": "painting", "name": "BATTLE OF YARMOUK", "tag": "636"}]
+            for i, spec in enumerate(specs):
+                visuals.thumbnail(src, spec, Path(d) / f"t{i}.jpg", {"left": src, "right": src} if i == 1 else {})
+                self.assertEqual(Image.open(Path(d) / f"t{i}.jpg").size, (1280, 720))
+            px = Image.open(Path(d) / "t0.jpg").convert("RGB").crop((200, 100, 1080, 240)).getcolors(1 << 20)
+            self.assertTrue(any(r > 140 and g < 40 and b < 50 for _, (r, g, b) in px), "the place in red")
+            folder = Path(d) / "film"
+            (folder / "research").mkdir(parents=True)
+            (folder / "research" / "thumbnail.json").write_text(json.dumps(
+                {"design": "versus", "left_picture": "a Mongol warrior", "right_picture": "a Mamluk warrior"}))
+            pics, todo = make.thumb_pictures(folder)
+            self.assertEqual(set(pics), {"left", "right"})
+            self.assertEqual(len(todo), 2)
+            text, avoid = visuals.compose(todo[0][0])
+            self.assertIn("a Mongol warrior", text)
+            self.assertNotIn("painting", avoid, "its own look, not the film's documentary one")
 
     def test_the_thumbnail_is_drawn_with_numbers_and_without(self):
         import visuals

@@ -337,6 +337,10 @@ def check(img):
 
 def compose(prompt):
     """(text, avoid) the picture model gets for one scene: the scene goes first, so it never loses to the look."""
+    if "|look:" in prompt:  # a thumbnail's own picture, in its design's look
+        scene, key = prompt.rsplit("|look:", 1)
+        look, avoid = THUMB_LOOKS[key]
+        return f"{scene}, {look}", avoid
     look, short, avoid = style()
     return f"{short}, {people(prompt)}{wide(prompt)}, {look}", f"{avoid}, {absent(prompt)}"
 
@@ -584,7 +588,178 @@ def _question(img, text, highlight, cy):
     img.paste(band, (x0, y0), band)
 
 
-def thumbnail(src, spec, dst):
+CREAM, NAVY, BLOOD = (244, 234, 210), (22, 38, 84), (170, 14, 26)
+# what each thumbnail design asks of its picture, instead of the film's documentary look (which forbids paintings)
+THUMB_LOOKS = {
+    "cinematic": ("epic cinematic film still, dramatic golden backlight, dust and smoke in the air, motion, high contrast, "
+                  "teal and orange grade, sharp focus",
+                  "text, letters, watermark, logo, cartoon, anime, blurry, deformed hands, extra fingers, extra limbs"),
+    "versus": ("one warrior standing, full figure from head to knees, facing the viewer, detailed historical armour and "
+               "clothes, digital painting, illustrated, plain light background",
+               "text, letters, watermark, logo, two people, crowd, cropped head, blurry, deformed hands, extra fingers"),
+    "painting": ("oil painting on canvas, classical history painting, visible brush strokes, warm ochre and umber palette, "
+                 "soft hazy sky, museum masterpiece",
+                 "photo, photograph, 3d render, cartoon, anime, text, letters, watermark, logo, blurry, deformed hands"),
+}
+
+
+def thumb_prompt(scene, design):
+    """A thumbnail picture's prompt: the scene and its design's look, kept apart from the film's by the marker."""
+    return f"{scene}|look:{design}"
+
+
+def _grade(img, warm=1.0):
+    img = ImageEnhance.Contrast(ImageEnhance.Color(img).enhance(1.15 * warm)).enhance(1.2)
+    return img
+
+
+def _shadowed(img, xy, text, font, fill, anchor="mm", blur=6, spacing=0, stroke=None):
+    """Text with a soft dark shadow under it, letter spaced when spacing is set."""
+    layer = Image.new("RGBA", img.size)
+    d = ImageDraw.Draw(layer)
+    if spacing:
+        width = sum(font.getlength(c) for c in text) + spacing * (len(text) - 1)
+        x = xy[0] - width / 2
+        for c in text:
+            d.text((x, xy[1]), c, font=font, fill=(0, 0, 0, 230), anchor="lm")
+            x += font.getlength(c) + spacing
+    else:
+        d.text(xy, text, font=font, fill=(0, 0, 0, 230), anchor=anchor, stroke_width=stroke or 0, stroke_fill=(0, 0, 0, 230))
+    img.paste((0, 0, 0), (0, 0), layer.split()[3].filter(ImageFilter.GaussianBlur(blur)))
+    d = ImageDraw.Draw(img)
+    if spacing:
+        x = xy[0] - (sum(font.getlength(c) for c in text) + spacing * (len(text) - 1)) / 2
+        for c in text:
+            d.text((x, xy[1]), c, font=font, fill=fill, anchor="lm")
+            x += font.getlength(c) + spacing
+    else:
+        d.text(xy, text, font=font, fill=fill, anchor=anchor)
+
+
+def _worn(size, seed):
+    """A grunge mask (255 keeps, 0 wears away): scattered blotches that eat into big letters like old print."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    noise = Image.fromarray((rng.random((size[1] // 6, size[0] // 6)) * 255).astype("uint8")).resize(size, Image.BICUBIC)
+    blotch = noise.filter(ImageFilter.GaussianBlur(2)).point(lambda v: 0 if v > 214 else 255)
+    specks = Image.fromarray((rng.random((size[1], size[0])) > 0.035).astype("uint8") * 255)
+    return ImageChops.multiply(blotch, specks)
+
+
+def thumb_cinematic(img, spec):
+    """Ain Jalut, the first reference: a battle as a film poster. A small spaced kicker, the place in huge worn red
+    capitals, the outcome in a line under it, and a tagline at the foot."""
+    img = _grade(img)
+    top = Image.linear_gradient("L").resize((1280, 720)).point(lambda v: max(0, 120 - v))  # darker sky behind the words
+    foot = Image.linear_gradient("L").resize((1280, 720)).point(lambda v: max(0, v - 150) * 2)
+    img = Image.composite(Image.new("RGB", img.size, "black"), img, ImageChops.lighter(top, foot))
+    if spec.get("kicker"):
+        _shadowed(img, (640, 62), spec["kicker"].upper(), _ttf("Montserrat-Black.ttf", 30), "white", spacing=6)
+    name = spec.get("name", "").upper()
+    f = _fit(name, "Anton-Regular.ttf", 190, 1120)
+    letters = Image.new("L", img.size)
+    ImageDraw.Draw(letters).text((640, 168), name, font=f, fill=255, anchor="mm")
+    worn = ImageChops.multiply(letters, _worn(img.size, len(name)))
+    img.paste((0, 0, 0), (6, 8), worn.filter(ImageFilter.GaussianBlur(5)))
+    img.paste(BLOOD, (0, 0), worn)
+    if spec.get("line"):
+        line = spec["line"].upper()
+        _shadowed(img, (640, 290), line, _fit(line, "Montserrat-Black.ttf", 40, 1060), "white", spacing=2)
+    if spec.get("tagline"):
+        _shadowed(img, (640, 668), spec["tagline"].upper(), _ttf("Montserrat-Black.ttf", 28), "white", spacing=4)
+    return img
+
+
+def _paper(w, h, fill, seed, torn=True):
+    """A strip of paper with torn ends (or a clean band), a little uneven, for the versus design."""
+    import random
+    rnd = random.Random(seed)
+    band = Image.new("RGBA", (w, h))
+    pts = [(0, 6)] + [(x, rnd.randint(0, 7)) for x in range(20, w - 19, 22)] + [(w, 4)]
+    right = [(w - rnd.randint(0, 14 if torn else 0), y) for y in range(0, h + 1, 9)]
+    bottom = [(x, h - rnd.randint(0, 7)) for x in range(w - 20, 19, -22)]
+    left = [(rnd.randint(0, 14 if torn else 0), y) for y in range(h, -1, -9)]
+    ImageDraw.Draw(band).polygon(pts + right + bottom + left, fill=fill)
+    return band
+
+
+def thumb_versus(img, spec, left=None, right=None):
+    """Ain Jalut, the second reference: one warrior of each side cut out at the two edges over a faded battlefield,
+    the year on a small paper tag, the two sides on a torn paper strip and the battle's name on a navy band."""
+    back = ImageEnhance.Brightness(img.filter(ImageFilter.GaussianBlur(3))).enhance(1.05)
+    back = Image.blend(back, Image.new("RGB", img.size, (226, 214, 186)), 0.35)
+    for side, x in ((left, 0), (right, 1)):
+        if side is None:
+            continue
+        fig = side if side.mode == "RGBA" else _edge_fade(side, x)
+        fig = ImageOps.contain(fig, (700, 760))
+        if x:
+            fig = ImageOps.mirror(fig) if spec.get("mirror_right") else fig
+        px = -40 if not x else 1280 - fig.width + 40
+        back.paste(fig, (px, 720 - fig.height + 30), fig)
+    d = ImageDraw.Draw(back)
+    clash = f"{spec.get('left', '').upper()} VS. {spec.get('right', '').upper()}"
+    f = _fit(clash, "PlayfairDisplay-Black.ttf", 76, 720)
+    strip = _paper(int(f.getlength(clash)) + 90, 112, CREAM + (255,), 3)
+    ImageDraw.Draw(strip).text((strip.width // 2, 58), clash, font=f, fill=(20, 16, 12), anchor="mm")
+    sy = 498
+    back.paste(strip, (640 - strip.width // 2, sy), strip)
+    if spec.get("tag"):
+        tf = _ttf("PlayfairDisplay-Black.ttf", 46)
+        tag = _paper(int(tf.getlength(spec["tag"])) + 70, 70, CREAM + (255,), 5)
+        ImageDraw.Draw(tag).text((tag.width // 2, 36), spec["tag"], font=tf, fill=NAVY, anchor="mm")
+        back.paste(tag, (640 - tag.width // 2, sy - 62), tag)
+    if spec.get("line"):
+        line = spec["line"].upper()
+        lf = _fit(line, "PlayfairDisplay-Black.ttf", 54, 700)
+        band = _paper(int(lf.getlength(line)) + 80, 76, NAVY + (255,), 7, torn=False)
+        ImageDraw.Draw(band).text((band.width // 2, 40), line, font=lf, fill=CREAM, anchor="mm")
+        back.paste(band, (640 - band.width // 2, sy + 104), band)
+    return back
+
+
+def _edge_fade(img, right):
+    """A warrior picture with no cut out: kept whole and faded into the background towards the middle."""
+    img = ImageOps.fit(img.convert("RGB"), (560, 720), Image.LANCZOS, centering=(0.5, 0.3))
+    ramp = Image.linear_gradient("L").rotate(90 if right else -90, expand=True).resize(img.size)
+    out = img.convert("RGBA")
+    out.putalpha(ramp.point(lambda v: min(255, v * 2)))
+    return out
+
+
+def thumb_painting(img, spec):
+    """Yarmouk, the third reference: the battle as an old oil painting, its name and year in large cream capitals
+    over the sky."""
+    img = _grade(img, 0.9)
+    top = Image.linear_gradient("L").resize((1280, 720)).point(lambda v: max(0, 150 - v) * 2 // 3)
+    img = Image.composite(Image.new("RGB", img.size, (30, 22, 12)), img, top)
+    name = spec.get("name", "").upper()
+    _shadowed(img, (640, 92), name, _fit(name, "Cinzel-Black.ttf", 104, 1180), CREAM, blur=8)
+    if spec.get("tag"):
+        _shadowed(img, (640, 218), spec["tag"], _ttf("Cinzel-Black.ttf", 132), CREAM, blur=8)
+    return img
+
+
+def thumbnail(src, spec, dst, pictures=None):
+    """The thumbnail in the design research/thumbnail.json chose for this kind of video (cinematic, versus or
+    painting; the three references the owner picked on 22 Dec), on its own pictures when Kaggle drew them and on
+    the film's cover otherwise. A spec without a design is the number against number design of 27 Nov."""
+    spec = {"question": spec} if isinstance(spec, str) else spec
+    pictures = pictures or {}
+    design = spec.get("design")
+    if design in ("cinematic", "versus", "painting"):
+        pic = lambda key: Image.open(pictures[key]) if pictures.get(key) else None
+        main = ImageOps.fit((pic("main") or Image.open(src)).convert("RGB"), (1280, 720), Image.LANCZOS)
+        if design == "versus":
+            img = thumb_versus(main, spec, pic("left"), pic("right"))
+        else:
+            img = (thumb_cinematic if design == "cinematic" else thumb_painting)(main, spec)
+        img.convert("RGB").save(dst, quality=95)
+        return
+    return number_thumbnail(src, spec, dst)
+
+
+def number_thumbnail(src, spec, dst):
     """The channel's thumbnail (the design the owner confirmed, 27 Nov): a year tag, two numbers from the research
     face each other with a red VS, a label under each, and a suspense question in a red band with its key words in
     yellow, over the film's own cinematic picture. A spec without numbers keeps the tag and the question."""

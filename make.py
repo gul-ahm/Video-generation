@@ -446,6 +446,19 @@ def spoken(s, voices):
         ch["lengths"] = beat_lengths(ch, dur, words)
 
 
+def thumb_pictures(folder):
+    """The pictures the thumbnail's design asks for ({"main"} or {"left", "right"}), drawn with the film's, and the ones
+    still to draw. Nothing when research/thumbnail.json has no design: the thumbnail then uses the film's cover."""
+    f = folder / "research" / "thumbnail.json"
+    spec = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    keys = {"left": "left_picture", "right": "right_picture"} if spec.get("design") == "versus" else {"main": "picture"}
+    keys = {k: spec[v] for k, v in keys.items() if spec.get("design") and spec.get(v)}
+    if not keys:
+        return {}, []
+    paths, todo, _ = visuals.pending([visuals.thumb_prompt(p, spec["design"]) for p in keys.values()], folder / "img" / "thumb")
+    return dict(zip(keys, paths)), todo
+
+
 def on_kaggle(s, plans, folder):
     """Every picture of the video drawn in one Kaggle run while the Mac speaks; the chapters later find them done.
     A clip line may become real footage, so it stays with the Mac."""
@@ -456,6 +469,7 @@ def on_kaggle(s, plans, folder):
         flat = pictures_of(ch, plan)
         _, t, m = visuals.pending([f[0] for f in flat], folder / "img" / f"{i:02d}", [f[2] for f in flat])
         todo, moves = todo + t, moves + m
+    todo += thumb_pictures(folder)[1]
     try:
         return kaggle_gpu.pictures(todo, moves)
     except (Exception, SystemExit) as err:  # Kaggle down or the account not set up: the Mac draws them as before
@@ -1053,7 +1067,9 @@ def build(folder):
     render.join(clips, folder / "final.mp4")
     laps["render"] = time.time() - t0 - sum(laps.values())
     render.srt([v[2] for v in voices], starts, folder / "subtitles.srt")
-    visuals.thumbnail(cover, thumb_spec(folder, s), folder / "thumbnail.jpg")
+    own = {k: p.with_suffix(".fg.png") if k != "main" and p.with_suffix(".fg.png").exists() else p
+           for k, p in thumb_pictures(folder)[0].items() if not visuals.blank(p)}  # a warrior cut out when Kaggle could
+    visuals.thumbnail(cover, thumb_spec(folder, s), folder / "thumbnail.jpg", own)
     qa.report(folder, [x for _, x in done], t, laps, kinds)
     if os.getenv("LLM_API_KEY"):
         try:  # the video is finished; a busy Gemini only delays the description, which `make.py build` redoes
