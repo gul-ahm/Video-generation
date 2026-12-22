@@ -606,6 +606,7 @@ class Checks(unittest.TestCase):
                 mock.patch.object(fx, "ready", side_effect=SystemExit("effects are not set up")):
             self.assertEqual(fx.frames("prism", {"text": "Day one"}, Path(d) / "t"), (Path(d) / "t").resolve())
 
+    @mock.patch.dict(os.environ, {"PICTURES_ONLY": "0"})  # the film with proof cards
     def test_a_film_that_would_be_held_is_stopped_before_any_chapter_is_rendered(self):
         import make
         d = Path(tempfile.mkdtemp())
@@ -625,6 +626,7 @@ class Checks(unittest.TestCase):
         self.assertEqual((got["measured"]["different pictures per minute"], drawn), (15.0, []))
         self.assertNotIn("PLAN_ONLY", os.environ)
 
+    @mock.patch.dict(os.environ, {"PICTURES_ONLY": "0"})  # the film with proof cards
     def test_before_the_pictures_the_gate_leaves_their_check_for_later_and_draws_none(self):
         import make
         import visuals
@@ -728,6 +730,7 @@ class Checks(unittest.TestCase):
         self.assertLessEqual(qa.longest_same(shots), 8.0, "in a row each stayed 9.75 s")
         self.assertEqual({s[0] for s in shots}, set(views), "the same three pictures, none drawn more")
 
+    @mock.patch.dict(os.environ, {"PICTURES_ONLY": "0"})  # the film with proof cards
     def test_an_article_shows_briefly_then_the_beat_has_its_own_pictures(self):
         import make
         with tempfile.TemporaryDirectory() as d:
@@ -751,6 +754,31 @@ class Checks(unittest.TestCase):
         self.assertEqual(sorted(set(first_beat)), ["pic0.jpg", "pic1.jpg"])  # 36 words: two views of the scene
         import qa
         self.assertLessEqual(qa.longest_same(shots), 8.0)
+
+    def test_the_story_in_pictures_shows_no_page_and_no_card(self):
+        import make
+        import qa
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            page = folder / "page.png"
+            page.write_bytes(b"x")
+            ch = {"title": "c", "visuals": ["v"],
+                  "shots": [(f"source: {page} | en.wikipedia.org | | Wide shot of the river", 36, "beat one", []),
+                            ("Close shot of a sword", 12, "beat two", [])]}
+            words = [(k * 0.33, k * 0.33 + 0.3, "w") for k in range(48)]
+            plan = {"elements": [(3, {"kind": "number", "title": "40,000"}), (20, {"kind": "map", "title": "Yarmouk"})]}
+            fake = lambda prompts, folder, poses=None: [folder / f"pic{k}.jpg" for k in range(len(prompts))]
+            with mock.patch.object(make.visuals, "scenes", fake), mock.patch.object(make.motion, "prepare"), \
+                    mock.patch.object(make.motion, "air", return_value=None), \
+                    mock.patch.object(make.sound, "plan", return_value=([], [])), \
+                    mock.patch.object(make, "plan_fx", return_value=[]), \
+                    mock.patch.object(make, "card_spec", side_effect=AssertionError("no card is made")), \
+                    mock.patch.dict(os.environ, {"CLIPS": "1", "POSES": "0", "PICTURES_ONLY": "1"}):
+                shots, _, _ = make.timeline(ch, 16.0, words, folder, plan)
+            self.assertTrue(all(x[0].suffix == ".jpg" for x in shots), "every shot is a drawn picture")
+            self.assertEqual({x[0].name for x in shots}, {"pic0.jpg", "pic1.jpg", "pic2.jpg"})
+            with mock.patch.dict(os.environ, {"PICTURES_ONLY": "1"}):
+                self.assertEqual(qa.misses({"full screen cards per minute": 0.0, "time with caption or card (%)": 5.0}), [])
 
     def test_the_report_measures_all_fifteen_on_a_real_video(self):
         import subprocess

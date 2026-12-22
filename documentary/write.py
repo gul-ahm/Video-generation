@@ -173,7 +173,7 @@ def script(title, minutes, claims, sources, folder, story=False):
             # the article itself, for a beat that rests on one: each article once, with GAP beats between them
             src, cid = next(((shot_of[s], cid) for cid in cited for s in by_id.get(cid, {}).get("sources", [])
                              if s in shot_of and s not in used), (None, None))
-            if src and since >= GAP:
+            if src and since >= GAP and os.getenv("PICTURES_ONLY", "1") != "1":
                 used.add(src["id"])
                 cards.append((len(md), src, cid, by_id[cid].get("quotes", {}).get(str(src["id"]), "")))
                 # the beat keeps its picture too: the page shows briefly, then the scene it speaks of

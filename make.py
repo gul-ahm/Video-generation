@@ -96,6 +96,9 @@ def card_spec(e, folder, pics):
 
 
 CARDS = ("number", "list", "bars", "map", "document", "timeline", "compare", "quote", "stamp", "calendar", "card")
+# the film is the story told in pictures: every beat its own drawn scene, no proof cards, article pages, maps or stock
+# clips cut in (the owner's choice, 22 Dec). PICTURES_ONLY=0 brings them back
+PICTURES_ONLY = lambda: os.getenv("PICTURES_ONLY", "1") == "1"
 HF_SECONDS = 3.0  # a card's entrance is drawn; after it the last frame holds under a slow push
 OVERLAYS = ("caption", "title", "headline", "hfo")
 # sounds of a card: (seconds after the card starts, effect); the stamp lands at 0.9 s, the marker circles at 0.7 s
@@ -412,7 +415,7 @@ def pictures_of(ch, plan, skip=()):
     """Every picture a chapter draws, in order: (prompt, beat, pose steps). A clip line is drawn like a picture line
     when it gets no real footage (in the cloud always: the render machine has no GPU); a beat that shows an article
     draws its own picture for the time after the article."""
-    clips = os.getenv("CLIPS", "1") == "1" and os.getenv("CLOUD") != "1"
+    clips = os.getenv("CLIPS", "1") == "1" and os.getenv("CLOUD") != "1" and not PICTURES_ONLY()
     beats, lengths = [], ch.get("lengths")
     for i, (p, shot) in enumerate(zip(lit(ch, plan), ch["shots"])):
         if not p or i in skip:
@@ -724,6 +727,8 @@ def timeline(ch, dur, words, folder, plan=None, first=False):
     few seconds, then the edit plan lands on the exact words: captions on the picture, full screen cards cut in.
     Cut points snap to the music's beat. Returns shots, credits and the sound plan (effects, music, ambience)."""
     plan = plan or {}
+    if PICTURES_ONLY():  # the words on the pictures stay; nothing full screen is cut in over the scene
+        plan = {**plan, "elements": [x for x in plan.get("elements", []) if x[1].get("kind") not in CARDS]}
     secs = float(os.getenv("SECS_PER_IMAGE", "4"))
     times = [w[0] for w in words] or [0.0]
     at = lambda k: times[min(max(k, 0), len(times) - 1)]
@@ -739,7 +744,7 @@ def timeline(ch, dur, words, folder, plan=None, first=False):
     pace = {"quick": 0.65, "normal": 1.0, "slow": 1.5}
     parts = [max(1, round(x / (secs * 1.2 * pace.get(d.get("pace"), 1.0)))) for x, d in zip(lens, looks)]
 
-    use_clips = os.getenv("CLIPS", "1") == "1"
+    use_clips = os.getenv("CLIPS", "1") == "1" and not PICTURES_ONLY()
     prompts = lit(ch, plan)
     real, credits = {}, []
     for i, p in enumerate(prompts):
@@ -748,7 +753,8 @@ def timeline(ch, dur, words, folder, plan=None, first=False):
             if got:
                 real[i] = got
                 credits += [c for _, c in got]
-    proof = {i: source_card(p, folder) for i, p in enumerate(prompts) if p and p.lower().startswith("source:")}
+    proof = {} if PICTURES_ONLY() else {i: source_card(p, folder) for i, p in enumerate(prompts)
+                                         if p and p.lower().startswith("source:")}
     flat = pictures_of(ch, plan, skip=real)
     views = {i: [] for i in range(len(prompts))}
     for (p, i, _), pic in zip(flat, visuals.scenes([f[0] for f in flat], folder, [f[2] for f in flat])):

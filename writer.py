@@ -824,6 +824,7 @@ def edits(folder, script):
     (folder / "parts").mkdir(exist_ok=True)
     out, maps, shown, cards = [], set(), [], {}  # cards: the chapter each design was last shown in
     steps = (("edit", EDIT, "edits"), ("beats", BEATS, "beats"), ("direct", DIRECT, "direct"))
+    pictures = os.getenv("PICTURES_ONLY", "1") == "1"  # no proof cards to plan: the edit step is not asked for
     ask = lambda i, ch, prompt, lines: prompt.format(
         title=script["title"], chapter=i, chapters=len(script["chapters"]), name=ch["title"], n=len(lines),
         sentences="\n".join(f"{k + 1}. {x}" for k, x in enumerate(lines)), moments=", ".join(MOMENTS) or "none",
@@ -831,13 +832,16 @@ def edits(folder, script):
         hook=HOOK if i == 1 else "")
     todo = {f"{name}{i:02d}.json": (ask(i, ch, prompt, sentences(ch["text"])), key)
             for i, ch in enumerate(script["chapters"], 1) for name, prompt, key in steps
-            if not (folder / "parts" / f"{name}{i:02d}.json").exists()}
+            if not (folder / "parts" / f"{name}{i:02d}.json").exists() and not (pictures and name == "edit")}
     director.plan(folder, todo)
     for i, ch in enumerate(script["chapters"], 1):
         lines = sentences(ch["text"])
         planned = []
         for name, prompt, key in steps:
             f = folder / "parts" / f"{name}{i:02d}.json"
+            if pictures and name == "edit":
+                planned.append([{}] * len(lines))
+                continue
             if not f.exists():
                 say(f"{name} plan for chapter {i} of {len(script['chapters'])}")
                 try:
@@ -852,7 +856,8 @@ def edits(folder, script):
             planned.append([x if isinstance(x, dict) else {} for x in items[:len(lines)]] + [{}] * (len(lines) - len(items[:len(lines)])))
         chosen = whole  # the direct file's chapter choices (it is read last)
         try:
-            checks = decide.decide(lines, folder / "parts" / f"decide{i:02d}.json") if os.getenv("DECIDE", "1") == "1" else None
+            checks = decide.decide(lines, folder / "parts" / f"decide{i:02d}.json") if os.getenv("DECIDE", "1") == "1" \
+                and not pictures else None
         except Exception:
             checks = None
         checks = checks or [None] * len(lines)
