@@ -10,7 +10,7 @@ import requests
 
 SECRETS = Path(__file__).resolve().parent.parent / "secrets"
 API = "https://www.googleapis.com/drive/v3/files"
-PREFIX = "short_"  # the 8 minute system shares the Drive folder; same topics would overwrite the long films' files
+PREFIX = "kahani_"  # this channel's files in its own Drive folder
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 
 

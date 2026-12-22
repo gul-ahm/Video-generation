@@ -2,13 +2,19 @@
 slug and the job id here are made the same way it makes them, so both find the same files on Drive.
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
+# this channel's own Kaggle account, kept with its other keys: the Mac's ~/.kaggle belongs to another channel
+KAGGLE_JSON = Path(__file__).resolve().parent.parent / "secrets" / "kaggle.json"
+if KAGGLE_JSON.exists():
+    os.environ["KAGGLE_CONFIG_DIR"] = str(KAGGLE_JSON.parent)  # the kaggle command reads it from there too
+
 
 def user():
-    return json.loads((Path.home() / ".kaggle" / "kaggle.json").read_text())["username"]
+    return json.loads(KAGGLE_JSON.read_text())["username"]
 
 
 def kaggle():

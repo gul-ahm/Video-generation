@@ -25,7 +25,7 @@ from pathlib import Path
 import writer
 
 MODEL = os.getenv("META_MODEL", "gemini-4-argon")
-TASK = "history-short-youtube-pack"
+TASK = "kahani-youtube-pack"
 STRONG = r"\b(secret|mystery|mysterious|vanished|haunted|truth|real|untold|forgotten|dark|deadly|impossible|shocking|lost|why|how)\b"
 PATTERNS = {
     "a number": lambda t: bool(re.search(r"\d", t)),
@@ -71,6 +71,45 @@ the film has both numbers, else with the stakes or the turning point. Under 60 c
   "thumbnail_text": "3 to 5 words"}}
 Give exactly 5 titles, each a different approach."""
 
+STORY = """You write the YouTube title, description and tags for Kahaniverse, a channel of emotional Hindi story
+videos (3D animated pictures, one calm narrator). The video is finished; everything you write must be true to its
+story below. No fake promises, no "you won't believe" bait. Clickable comes from curiosity and an emotional stake.
+
+Video: {title}
+The question on screen the whole time: {hook}
+Length: {minutes} minutes
+Chapters: {chapters}
+What the narration says (first lines of each chapter, Roman Hinglish):
+{summary}
+
+Research: {count} YouTube videos found when searching for this kind of story, sorted by views:
+{top}
+
+Title patterns in those results (median views with the pattern / without it, how many titles have it):
+{patterns}
+
+Viewers find these videos three ways, so write for all three:
+- Search (SEO): the words Indians type, in Roman Hinglish and in Hindi ("garib ladke ki kahani", "emotional
+  kahani", "हिंदी कहानी", "moral story in hindi"). The main phrase goes early in the title and in the first line.
+- Answer engines (AEO): two or three short questions a viewer asks about this story ("Is kahani ka sabak kya
+  hai?"), each answered in one plain sentence, in the description.
+- AI search (GEO): plain sentences that say what the video is: that it is a fictional Hindi story by Kahaniverse,
+  who is in it, where it happens, and its lesson, so a model can quote the video correctly.
+Titles: Roman Hinglish like the hook (one of the five may be in Devanagari), under 70 characters, the curiosity gap
+or the emotional stake first, no word in all capitals, true to the story. Put the strongest first
+and set "best" to it. Then return only this JSON:
+{{"pattern_notes": ["3 to 5 short findings from the research, each with its numbers"],
+  "titles": [{{"title": "...", "pattern": "which pattern it uses", "why": "one line, tied to the research"}}],
+  "best": 0,
+  "description": "first two lines: the hook with the main search phrase (they show in search); then a short
+                  paragraph about the story without giving away the twist; then the questions and answers; then one
+                  line that it is a fictional story told by Kahaniverse; Roman Hinglish with a Hindi line or two;
+                  no chapter list and no hashtags (they are added after it)",
+  "hashtags": ["#hindikahani", "#two_more_for_this_story"],
+  "tags": ["15 to 25 search phrases, Roman Hinglish and Hindi, specific to this story and its kind"],
+  "thumbnail_text": "2 to 4 Roman Hinglish words"}}
+Give exactly 5 titles, each a different approach."""
+
 TASK_CODE = '''import base64
 import kaggle_benchmarks as kbench
 
@@ -99,7 +138,10 @@ def research(topic, folder):
     inner = re.search(r"\(([^)]+)\)", topic)
     subject = inner.group(1) if inner else re.split(r"[:|]", topic)[0]
     seen = {}
-    for query in dict.fromkeys([subject.strip(), f"{subject.strip()} history documentary", topic]):
+    queries = [subject.strip(), f"{subject.strip()} history documentary", topic]
+    if os.getenv("STYLE") == "kahani":  # a story's title is rarely searched; the kind of story is
+        queries = [topic, f"{subject.strip()} hindi kahani", "emotional hindi kahani", "moral story in hindi"]
+    for query in dict.fromkeys(queries):
         out = subprocess.run([str(exe) if exe.exists() else "yt-dlp", f"ytsearch40:{query}", "--flat-playlist", "-j",
                               "--no-warnings"], capture_output=True, text=True, timeout=180).stdout
         for line in out.splitlines():
@@ -194,8 +236,10 @@ def pack(folder, script=None, starts=None, credits=()):
     spec = json.loads(spec.read_text()) if spec.exists() else {}
     clash = (f"{spec['left']['number']} {spec['left']['label'].lower()} vs {spec['right']['number']} "
              f"{spec['right']['label'].lower()}") if spec.get("left") and spec.get("right") else "none"
-    prompt = PROMPT.format(
-        clash=clash, title=script["title"], topic=topic, minutes=round(words / 188) or "?",
+    story = os.getenv("STYLE") == "kahani"
+    prompt = (STORY if story else PROMPT).format(
+        clash=clash, title=script["title"], topic=topic, hook=script.get("hook", ""),
+        minutes=round(words / (140 if story else 188)) or "?",
         chapters=", ".join(c["title"] for c in script["chapters"]),
         summary="\n".join(f"- {c['title']}: {first(c)}" for c in script["chapters"]),
         count=len(found["videos"]),

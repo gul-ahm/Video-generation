@@ -6,6 +6,7 @@ python qa.py output/<video folder>       show the last check of a video
 python qa.py compare output/<video folder>   redo the side by side with the videos in assets/reference/
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -34,6 +35,15 @@ TARGETS = {  # name: (low, high, what the reference measured)
     "pictures that fit their line (%)": (90.0, 100.0, "checked by a model that sees, era and subject"),
     "pages from trusted sites (%)": (100.0, 100.0, "reference works, universities, museums, Sunni hadith sites"),
 }
+
+# the Kahaniverse layout has no full screen cards, and its spoken words stay under the picture the whole time
+STORY = {"full screen cards per minute": (0.0, 4.0, "none in the story layout"),
+         "time with caption or card (%)": (0.0, 100.0, "the words under the card, all the time"),
+         "sound effects per minute": (0.0, 30.0, "a calm story needs few")}
+
+
+def targets():
+    return {**TARGETS, **STORY} if os.getenv("CARD") == "1" else TARGETS
 
 
 def kind(shot, kinds):
@@ -170,8 +180,9 @@ def measure(folder, chapters, total, kinds=None):
 
 def misses(got):
     """The checks out of their target, as "name: value FIX (target lo to hi)"."""
-    return [f"{k}: {v:.2f} FIX (target {TARGETS[k][0]} to {TARGETS[k][1]})" for k, v in got.items()
-            if not TARGETS[k][0] <= v <= TARGETS[k][1]]
+    goal = targets()
+    return [f"{k}: {v:.2f} FIX (target {goal[k][0]} to {goal[k][1]})" for k, v in got.items()
+            if not goal[k][0] <= v <= goal[k][1]]
 
 
 def report(folder, chapters, total, laps=None, kinds=None):
@@ -184,7 +195,7 @@ def report(folder, chapters, total, laps=None, kinds=None):
            "loudness (LUFS)": loudness(video), "longest still moment (s)": m["still"]}
     rows = ["| check | this video | target | reference |", "|---|---|---|---|"]
     passed = 0
-    for name, (lo, hi, ref) in TARGETS.items():
+    for name, (lo, hi, ref) in targets().items():
         ok = lo <= got[name] <= hi
         passed += ok
         rows.append(f"| {name} | {got[name]:.2f} {'ok' if ok else 'FIX'} | {lo} to {hi} | {ref} |")

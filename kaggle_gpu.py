@@ -27,8 +27,12 @@ from PIL import Image
 import cutout
 import visuals
 
-TOKEN = Path.home() / ".kaggle" / "kaggle.json"
-SLUG = "history-short-pictures"
+# this channel's own account (secrets/kaggle.json) before the Mac's ~/.kaggle, which belongs to another channel;
+# on a Kaggle machine the kernel puts it in ~/.kaggle
+TOKEN = next((p for p in (Path(__file__).resolve().parent / "secrets" / "kaggle.json", Path.home() / ".kaggle" / "kaggle.json")
+              if p.exists()), Path.home() / ".kaggle" / "kaggle.json")
+os.environ["KAGGLE_CONFIG_DIR"] = str(TOKEN.parent)
+SLUG = "kahani-pictures"
 WORK = Path("output/.kaggle")
 
 SCRIPT = r'''

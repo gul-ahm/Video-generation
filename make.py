@@ -710,6 +710,8 @@ def timeline(ch, dur, words, folder, plan=None, first=False):
     few seconds, then the edit plan lands on the exact words: captions on the picture, full screen cards cut in.
     Cut points snap to the music's beat. Returns shots, credits and the sound plan (effects, music, ambience)."""
     plan = plan or {}
+    if os.getenv("CARD") == "1":  # the story layout: the picture, the question and the spoken words, nothing laid over
+        plan = {**plan, "elements": []}
     secs = float(os.getenv("SECS_PER_IMAGE", "4"))
     times = [w[0] for w in words] or [0.0]
     at = lambda k: times[min(max(k, 0), len(times) - 1)]
@@ -952,6 +954,7 @@ def build(folder):
     if os.getenv("LLM_API_KEY"):
         writer.add_pictures(folder)
     s = writer.read_script(folder / "script.md")
+    os.environ["HOOK"] = s["hook"]
     print(f"build: {s['title']}")
     # the edit plan only needs the script text, so Gemini plans while the Mac speaks (a busy Gemini cost an hour
     # when the two ran one after the other)

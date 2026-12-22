@@ -9,6 +9,7 @@
 3. write.py      the script, written only from the checked claims, at the voice's real pace; with few sources
                  about the subject it also tells the traditional accounts, saying in every such sentence that no
                  strong source has been found for it
+DOC_STYLE=kahani skips 1 to 3: story.py writes a Hindi story from the premise in DOC_SUBJECT ("genre | premise").
 4. make.py       History Studio builds the film: your voice, realistic pictures drawn on Kaggle, cards, maps,
                  HyperFrames and Remotion effects, music and sound, the YouTube pack
 
@@ -28,6 +29,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv() or load_dotenv(".env.example")
 import assets  # noqa: E402
 import research  # noqa: E402
+import story as kahani  # noqa: E402
 import write  # noqa: E402
 
 STORY_SOURCES, STORY_CLAIMS = 6, 40  # under either, the script tells the traditional accounts and says so
@@ -40,6 +42,9 @@ def main(title, minutes=8):
     folder = ROOT / "output" / slug
     (folder / "research").mkdir(parents=True, exist_ok=True)
     (folder / "topic.txt").write_text(title, encoding="utf-8")
+    if not (folder / "script.md").exists() and os.getenv("DOC_STYLE") == "kahani":  # a story: no research to do
+        genre, _, premise = (os.getenv("DOC_SUBJECT") or "").partition("|")
+        kahani.script(title, minutes, folder, premise.strip(), genre.strip())
     if not (folder / "script.md").exists():
         sources = research.gather(title, minutes, folder / "research")
         claims = research.ledger(title, sources, folder / "research")

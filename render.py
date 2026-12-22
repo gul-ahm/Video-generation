@@ -9,7 +9,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from itertools import accumulate
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import cards
 import fx
@@ -69,6 +69,81 @@ def segment(src, frames, k, out, offset=0.0, extra=None):
     return out
 
 
+YELLOW = (255, 214, 0)
+_card = {}
+
+
+def card_box(w, h):
+    """CARD=1, the Kahaniverse layout: the picture in a rounded card in the middle, the story's question in a bar
+    above it, the spoken words under it, all on a dark blur of the same picture."""
+    cw = round(w * 0.7) // 2 * 2
+    return cw, cw * 9 // 16 // 2 * 2, (w - cw) // 2, round(h * 0.105)
+
+
+def card_parts(w, h):
+    """The card's rounded mask, its shadow and the question bar, made once."""
+    if "mask" not in _card:
+        cw, ch, x, y = card_box(w, h)
+        r = round(h * 0.026)
+        mask = Image.new("L", (cw, ch))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, cw - 1, ch - 1), r, fill=255)
+        shadow = Image.new("L", (w, h))
+        ImageDraw.Draw(shadow).rounded_rectangle((x - 6, y + 10, x + cw + 6, y + ch + 22), r, fill=150)
+        _card.update(mask=mask, shadow=shadow.filter(ImageFilter.GaussianBlur(h // 60)), bar=hook_bar(w, h))
+    return _card
+
+
+def hook_bar(w, h):
+    """The question in capitals where it counts ("Chacha har raat 10 ROTIYAN kyun jalate the?"): white, the capital
+    words yellow, on a black rounded bar above the card."""
+    text = os.getenv("HOOK", "").strip()
+    if not text:
+        return None
+    size = round(h * 0.034)
+    font = ImageFont.truetype("assets/fonts/Montserrat-Black.ttf", size)
+    words = text.split()
+    gap = font.getlength(" ")
+    width = sum(font.getlength(x) for x in words) + gap * (len(words) - 1)
+    while width > w * 0.66 and size > 20:
+        size -= 2
+        font = ImageFont.truetype("assets/fonts/Montserrat-Black.ttf", size)
+        gap = font.getlength(" ")
+        width = sum(font.getlength(x) for x in words) + gap * (len(words) - 1)
+    pad = size * 0.7
+    bar = Image.new("RGBA", (round(width + 2 * pad), round(size * 1.9)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(bar)
+    d.rounded_rectangle((0, 0, bar.width - 1, bar.height - 1), size // 2, fill=(12, 10, 8, 235))
+    x = pad
+    for word in words:
+        loud = sum(c.isupper() for c in word) > 1 or any(c.isdigit() for c in word)
+        d.text((x, bar.height / 2), word, font=font, fill=YELLOW if loud else (255, 255, 255), anchor="lm")
+        x += font.getlength(word) + gap
+    return bar
+
+
+def framed(card, backdrop, w, h):
+    """One frame of the layout: the backdrop, the card's shadow, the card, the bar."""
+    parts = card_parts(w, h)
+    cw, ch, x, y = card_box(w, h)
+    out = backdrop.copy()
+    out.paste((0, 0, 0), (0, 0, w, h), parts["shadow"])
+    out.paste(card, (x, y), parts["mask"])
+    if parts["bar"]:
+        bar = parts["bar"]
+        out.paste(bar, ((w - bar.width) // 2, round(y / 2 - bar.height / 2)), bar)
+    return out
+
+
+def backdrop(img, w, h):
+    """The card's own frame again behind it, filled to the screen, blurred at an eighth of the size and darkened, so
+    the background moves with the camera too."""
+    scale = max(w / 8 / img.width, h / 8 / img.height)
+    small = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.BILINEAR)
+    x, y = (small.width - w // 8) // 2, (small.height - h // 8) // 2
+    small = small.crop((x, y, x + w // 8, y + h // 8)).filter(ImageFilter.GaussianBlur(5)).point(lambda v: v * 42 // 100)
+    return small.resize((w, h), Image.BILINEAR)
+
+
 def encode(frames, out, quality):
     w, h = size()
     enc = subprocess.Popen([FFMPEG, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
@@ -86,7 +161,9 @@ def glide(pictures, frames, start, end, extra=None):
     stutter). Movement frames take turns every POSE_SECONDS. extra: {"caption": spec, "air": kind, "intro": "sparkle"}
     adds a caption, drifting particles and a sparkle opening; a picture with a cut out character also breathes and
     gets parallax (motion.py)."""
-    w, h = size()
+    full = size()
+    card = os.getenv("CARD") == "1"
+    w, h = card_box(*full)[:2] if card else full
     extra = extra or {}
     imgs = [Image.open(p).convert("RGB") for p in pictures]
     parts = [motion.layers(p) for p in pictures]
@@ -119,6 +196,8 @@ def glide(pictures, frames, start, end, extra=None):
             air.draw(img, n / FPS)
         if extra.get("intro") == "sparkle":
             motion.sparkle(img, n / FPS)
+        if card:
+            img = framed(img, backdrop(img, *full), *full)
         if tier2 and n >= shown:
             top = hf.frame(cap["frames"], n - shown + skip, (w, h), cap.get("step", 2))
             img.paste(top, (0, 0), top)
@@ -142,9 +221,31 @@ def captions(words, max_words):
     return cues
 
 
+def karaoke(words, w, h):
+    """CARD=1 captions: four words at a time under the card, the word being spoken in yellow."""
+    events = []
+    for a, b, text in captions(words, 4):
+        group = [x for x in words if a <= x[0] <= b and re.search(r"\w", x[2])]
+        for k, (start, _, _) in enumerate(group):
+            stop = group[k + 1][0] if k + 1 < len(group) else b + 0.05
+            line = " ".join(("{\\c&H00D6FF&}" + x[2] + "{\\c&HFFFFFF&}") if j == k else x[2] for j, x in enumerate(group))
+            events.append((start, stop, line))
+    style = (f"Style: D,Montserrat Black,{h // 17},&H00FFFFFF,&H00000000,&H64000000,0,1,{h // 360},{h // 360},2,"
+             f"{w // 6},{w // 6},{round(h * 0.075)}")
+    return style, events
+
+
 def ass(words, out):
     w, h = size()
     t = lambda s: f"{int(s // 3600)}:{int(s // 60 % 60):02d}:{s % 60:05.2f}"
+    if os.getenv("CARD") == "1":
+        style, events = karaoke(words, w, h)
+        lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "", "[V4+ Styles]",
+                 "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
+                 style, "", "[Events]", "Format: Layer, Start, End, Style, Text"]
+        lines += [f"Dialogue: 0,{t(a)},{t(b)},D,{text}" for a, b, text in events]
+        out.write_text("\n".join(lines), encoding="utf-8")
+        return
     lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "",
              "[V4+ Styles]",
              "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
@@ -223,7 +324,7 @@ def chapter(shots, audio, dur, words, out, mixed=False, hold=None, last=None):
     look = [GRADE] if os.getenv("GRADE", "1") == "1" else []
     if os.getenv("BURN_SUBS", "0") == "1":
         ass(words, tmp / "subs.ass")
-        look.append("subtitles=subs.ass")
+        look.append(f"subtitles=subs.ass:fontsdir={Path('assets/fonts').resolve()}")
     chain = "loudnorm=I=-14:TP=-1.5:LRA=11" if mixed else VOICE_CHAIN
     inputs, graph, top = fx.overlay_graph("0:v", overlays, 2)
     graph.append(f"[{top}]{','.join(look) or 'null'}[vout]")

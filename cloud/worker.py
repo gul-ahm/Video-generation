@@ -2,7 +2,7 @@
 
     python cloud.py worker
 
-Uses secrets/cloudflare.env, secrets/telegram.env and ~/.kaggle/kaggle.json. Makes the KV store, uploads
+Uses secrets/cloudflare.env, secrets/telegram.env and secrets/kaggle.json. Makes the KV store, uploads
 cloud/cloudflare/worker.js with the keys as secrets, turns on its workers.dev address and its half hourly timer, puts
 cloud/kernel.py and plan.json in KV, sets the Telegram webhook and writes secrets/worker.env (the address and the
 shared secret the Kaggle kernels use to report back). Safe to run again: the KV store, the state and the secret stay.
@@ -17,7 +17,7 @@ import requests
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SECRETS = ROOT / "secrets"
-NAME = "history-short"
+NAME = "history-studio"  # its address is on the Google sign in screen: history-studio.<sub>.workers.dev
 TICK = "*/30 * * * *"  # every half hour the worker starts the next video when nothing runs and the day has room
 
 
@@ -54,7 +54,7 @@ class Cloudflare:
         sub = requests.get(self.base + "/workers/subdomain", headers=self.auth, timeout=60).json().get("result") or {}
         if not sub.get("subdomain"):  # the account never had a workers.dev name
             try:
-                sub = self.call("PUT", "/workers/subdomain", json={"subdomain": f"gulzar-{secrets.token_hex(3)}"})
+                sub = self.call("PUT", "/workers/subdomain", json={"subdomain": f"san-{secrets.token_hex(3)}"})
             except SystemExit as err:
                 raise SystemExit(f"{err}\nOpen dash.cloudflare.com, Workers & Pages, once: it makes the workers.dev "
                                  "name. Then run this again.")
@@ -76,11 +76,7 @@ def kv_files(cf=None, space=None, version=None):
 
 def deploy():
     cf, tg = Cloudflare(), env("telegram")
-    stable = SECRETS.parent.parent / "history_studio" / "secrets" / "telegram.env"
-    if stable.exists() and env("telegram") == dict(l.split("=", 1) for l in stable.read_text().split() if "=" in l):
-        # one bot has one webhook: the same token here would move the stable system's buttons to this worker
-        raise SystemExit("secrets/telegram.env is still the stable system's bot: make a new bot with BotFather first")
-    kaggle = json.loads((Path.home() / ".kaggle" / "kaggle.json").read_text())
+    kaggle = json.loads((SECRETS / "kaggle.json").read_text())
     old = env("worker")
     secret = old.get("HOOK_SECRET") or secrets.token_urlsafe(32)
     space = cf.kv()

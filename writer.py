@@ -933,6 +933,8 @@ def read_script(path):
     thumb = re.search(r"^thumb: (.+)", head, re.M)
     script = {"title": re.search(r"^# (.+)", head, re.M).group(1).strip(), "chapters": []}
     script["thumb"] = thumb.group(1).strip() if thumb else script["title"]
+    hook = re.search(r"^hook: (.+)", head, re.M)  # a Kahaniverse story's question, on screen above the picture
+    script["hook"] = hook.group(1).strip() if hook else ""
     for b in blocks:
         name, body = b.split("\n", 1)
         meta = dict(re.findall(r"^(card|visuals): (.*)$", body, re.M))

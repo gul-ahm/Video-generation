@@ -117,6 +117,7 @@ def voice_model(pip):
     sh(pip + ["onnx", "einops", "pyloudnorm", "librosa==0.11.0", "psutil", "tqdm", "transformers>=5.10",
               "diffusers==0.35.2"])
     probe = [sys.executable, "-c", "import torch, torchaudio, torchvision; from chatterbox.tts import ChatterboxTTS; "
+             "from chatterbox.mtl_tts import ChatterboxMultilingualTTS; "
              "print('voice model ok, torch', torch.__version__, 'cuda', torch.cuda.is_available())"]
     if sh(probe, check=False).returncode == 0:
         return

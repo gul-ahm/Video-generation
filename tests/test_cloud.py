@@ -1296,3 +1296,50 @@ class Chromium(unittest.TestCase):
                 mock.patch.object(k, "Path", side_effect=lambda p: lists if p == "/etc/apt/sources.list.d" else Path(p)):
             k.chromium()
         self.assertEqual(sorted(f.name for f in lists.iterdir()), ["cran.list.off", "deadsnakes.list", "r2u.list.off"])
+
+
+class Story(unittest.TestCase):
+    """Kahaniverse: the Roman captions and the Devanagari the voice reads stay word for word together."""
+
+    def answer(self, prompt, as_json=False, temp=0.8, fast=False, role=None):
+        if prompt.startswith("Plan a"):
+            return {"title": "Chacha Ki Rotiyan", "hook": "Chacha har raat 10 ROTIYAN kyun jalate the?", "thumb": "Jali Rotiyan",
+                    "cast": [{"name": "Karim", "look": "62 year old man, white beard"}], "places": [],
+                    "chapters": [{"title": f"Hissa {k}", "brief": "b"} for k in range(4)]}
+        if prompt.startswith("Pictures"):
+            import re
+            return {"prompts": ["Karim at his oven"] * int(re.search(r"exactly (\d+) prompts", prompt).group(1))}
+        if prompt.startswith("Write each"):
+            return {"roman": ["galat"]}
+        n = prompt.count("Hissa")
+        return {"paragraphs": [{"hi": f"करीम चाचा रोज़ रात रोटी बनाते थे {n}. दुकान छोटी थी.",
+                                "roman": f"Karim chacha roz raat roti banate the {n}. Dukaan chhoti thi."},
+                               {"hi": "मालिक ने हिसाब देखा.", "roman": "Maalik ne hisaab dekha jaldi."}]}
+
+    def test_the_script_keeps_roman_and_hindi_word_for_word(self):
+        sys.path.insert(0, str(ROOT / "documentary"))
+        import story
+        import writer
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(writer, "llm", self.answer):
+            story.script("x", 10, Path(d), "premise", "zid")
+            s = writer.read_script(Path(d) / "script.md")
+            hindi = json.loads((Path(d) / "parts" / "hindi.json").read_text())
+        self.assertEqual(s["hook"], "Chacha har raat 10 ROTIYAN kyun jalate the?")
+        self.assertEqual(len(s["chapters"]), 4)
+        for par in s["chapters"][0]["text"].split("\n"):
+            self.assertEqual(len(par.split()), len(hindi[par].split()), par)
+        self.assertIn("Maalik ne hisaab dekha.", hindi)  # the model's Roman line had a word too many: made again
+
+    def test_the_voice_reads_hindi_and_gives_back_the_roman_words(self):
+        import voice
+        said = []
+
+        def fake(text, *_, **__):
+            said.append(text)
+            return b"\0\0" * 2400, [(k * 0.1, k * 0.1 + 0.08, w) for k, w in enumerate(text.split())]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(voice, "chatterbox_one", fake), \
+                mock.patch.object(voice.importlib.util, "find_spec", lambda name: True):
+            words = voice.speak("Maalik ne hisaab dekha.\nKarim aaya.", Path(d) / "a.wav", engine="chatterbox",
+                                voice="x", say=["मालिक ने हिसाब देखा.", None])
+        self.assertEqual(said, ["मालिक ने हिसाब देखा.", "Karim aaya."])
+        self.assertEqual([w for _, _, w in words], ["Maalik", "ne", "hisaab", "dekha.", "Karim", "aaya."])

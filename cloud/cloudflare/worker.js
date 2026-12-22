@@ -47,6 +47,17 @@ const HELP = `History Studio
 /ready  the videos waiting for Yes or No, with the buttons again
 /undo  take back the last Yes`;
 
+const PAGE = (title, body) => `<!doctype html><meta name="viewport" content="width=device-width"><title>${title}</title>
+<body style="font:16px/1.6 system-ui;max-width:640px;margin:40px auto;padding:0 16px"><h1>${title}</h1>${body}</body>`;
+const PAGES = {
+  "/": PAGE("Kahani Studio", `<p>Kahani Studio is a private tool that makes story videos and uploads them to its owner's own
+YouTube channel. It is used only by its owner.</p><p><a href="/privacy">Privacy policy</a></p>`),
+  "/privacy": PAGE("Privacy policy", `<p>Kahani Studio signs in only to its owner's own Google account. It uses YouTube access
+to upload and schedule the owner's videos, and Drive access to keep the files it makes in one folder of the owner's Drive.</p>
+<p>It collects no data about anyone else, shares nothing with anyone, and sells nothing. The sign in can be removed at any time
+from myaccount.google.com, under Security, Third party access.</p><p>Contact: saniyawahid786@gmail.com</p>`),
+};
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -55,6 +66,9 @@ export default {
         if (req.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.HOOK_SECRET) return new Response("no", { status: 403 });
         await telegram(await req.json(), env);
         return new Response("ok");
+      }
+      if (req.method === "GET" && PAGES[url.pathname]) {  // the public pages the Google sign in screen links to
+        return new Response(PAGES[url.pathname], { headers: { "content-type": "text/html; charset=utf-8" } });
       }
       if (req.headers.get("X-Studio-Secret") !== env.HOOK_SECRET) return new Response("no", { status: 403 });
       if (url.pathname === "/hook" && req.method === "POST") return Response.json(await hook(await req.json(), env));
@@ -140,8 +154,8 @@ function slugOf(title) {
 
 const kindOf = (key) => (key.startsWith("part") ? "part" : key);
 // the videos of a batch run side by side, so each has its own CPU kernels (slot 0, 1, 2...); the GPU kernel is one
-const kernelName = (r) => (r.stage === "gpu" ? r.kernel || "short-gpu" : r.stage === "part" ? `short-render-${r.slot || 0}-${r.part}`
-  : `short-${r.stage}-${r.slot || 0}`);
+const kernelName = (r) => (r.stage === "gpu" ? r.kernel || "kahani-gpu" : r.stage === "part" ? `kahani-render-${r.slot || 0}-${r.part}`
+  : `kahani-${r.stage}-${r.slot || 0}`);
 const kernelOf = (job, key) => kernelName({ stage: kindOf(key), slot: job.run.slot, part: Number(key.slice(4)) });
 const unitKey = (job, key) => `unit:${job.id}:${key}`;
 
@@ -154,7 +168,7 @@ async function units(env, job) {
 function newJob(d, slot = 0) {
   const slug = slugOf(d.title);
   return { id: slug.slice(0, 40), day: d.day, title: d.title, status: "running", started: new Date().toISOString(),
-           run: { id: slug.slice(0, 40), title: d.title, minutes: d.minutes || 8, style: "documentary", slug,
+           run: { id: slug.slice(0, 40), title: d.title, minutes: d.minutes || 12, style: d.style || "kahani", slug,
                   subject: d.subject || "", day: d.day, slot, ...(d.smoke ? { smoke: true } : {}) },
            chapters: null, feedback: [] };
 }
@@ -171,7 +185,7 @@ async function batchJobs(env, s) {
 // start after all stops at its first report: the worker answers that it is not waiting for it.
 async function pushGpu(env, jobs, requeues = 0) {
   const nonce = crypto.randomUUID().slice(0, 8);
-  const kernel = `short-gpu-${nonce}`;
+  const kernel = `kahani-gpu-${nonce}`;
   const run = { ...jobs[0].run, stage: "gpu", nonce, kernel, jobs: jobs.map((j) => j.run) };
   let ok = null, code = null;
   try {
@@ -456,7 +470,7 @@ function readyText(e) {
   const warn = e.title_check && !e.title_check.ok
     ? `\n\nTitle check: ${(e.title_check.problems || []).join("; ").slice(0, 600)}\nSuggested title: ${e.title_check.title}` : "";
   const quality = e.quality ? `\n\nQuality: ${e.quality}${(e.fix || []).map((x) => `\n- ${x}`).join("")}` : "";
-  return `Video ready: ${e.best || e.title}\n\nWatch: ${e.link}${warn}${quality}\n\nCheck the screenshots and facts, then approve.`;
+  return `Video ready: ${e.best || e.title}\n\nWatch: ${e.link}${warn}${quality}\n\nWatch it, then approve.`;
 }
 
 const verdict = (id) => [[{ text: "Yes, publish", callback_data: `yes:${id}` }, { text: "No", callback_data: `no:${id}` }]];
@@ -550,7 +564,7 @@ async function kaggleStatus(env, kernel) {
 // QUEUED minutes it is deleted and the session goes again under a new name, at most REQUEUES times; after that it
 // waits for Kaggle like before. Nothing is lost: what the videos made so far is on Drive.
 const QUEUED = 30, REQUEUES = 3;
-const DAILY = "short-gpu-daily";  // the notebook Kaggle starts on its own schedule: cloud/daily_gpu.py
+const DAILY = "kahani-gpu-daily";  // the notebook Kaggle starts on its own schedule: cloud/daily_gpu.py
 const dailyLink = (env) => `https://www.kaggle.com/code/${env.KAGGLE_USERNAME}/${DAILY}/edit`;
 
 // the daily notebook has started: it takes every daily video that waits for the GPU, from the queued API session too
@@ -574,7 +588,7 @@ async function claim(env, version) {
   const good = await env.KV.get("good_version");
   if (good && version !== good) {
     const why = `The notebook ${DAILY} mounts code ${version}, the daily videos run ${good}: update its input ` +
-      `history-short-code-good to the newest version (${dailyLink(env)}).`;
+      `kahani-code-good to the newest version (${dailyLink(env)}).`;
     await say(env, why);
     return { message: why };
   }
@@ -632,7 +646,7 @@ async function watch(env, s) {
         continue;
       }
       if (!["pushed", "running"].includes(u.state) || Date.now() - u.at < GRACE) continue;
-      const status = key === "gpu" ? (gpu[u.kernel] ??= await kaggleStatus(env, u.kernel || "short-gpu")) : await kaggleStatus(env, kernelOf(job, key));
+      const status = key === "gpu" ? (gpu[u.kernel] ??= await kaggleStatus(env, u.kernel || "kahani-gpu")) : await kaggleStatus(env, kernelOf(job, key));
       // Kaggle's time limit counts from the start, not from the push: a kernel two hours in the GPU queue had only
       // two of its four hours left before this counted it as lost and pushed it to the back of the queue again
       // the GPU session's videos wait their turn inside it: only Kaggle's own session limit ends that one
@@ -694,8 +708,8 @@ async function tick(env) {
 async function kagglePush(env, run) {
   const code = await env.KV.get("kernel");
   if (!code) throw new Error("kernel.py is not in KV, run: python cloud.py worker");
-  // the day's videos run the code the last smoke film passed (history-short-code-good); a test or smoke film runs
-  // what was synced last (history-short-code), so a change reaches the daily videos only after a whole film
+  // the day's videos run the code the last smoke film passed (kahani-code-good); a test or smoke film runs
+  // what was synced last (kahani-code), so a change reaches the daily videos only after a whole film
   const good = await env.KV.get("good_version");
   // the upload is no stage a smoke film goes through, so it runs the newest code (its own tests cover it)
   const latest = run.day === 0 || !good || run.stage === "upload";
@@ -706,7 +720,7 @@ async function kagglePush(env, run) {
   const body = {
     slug: `${me}/${name}`, newTitle: name, text: code.replace("__RUN__", JSON.stringify(run)),
     language: "python", kernelType: "script", isPrivate: true, enableGpu: gpu, enableTpu: false, enableInternet: true,
-    datasetDataSources: [latest ? "code" : "code-good", "assets", "secrets"].map((x) => `${me}/history-short-${x}`),
+    datasetDataSources: [latest ? "code" : "code-good", "assets", "secrets"].map((x) => `${me}/kahani-${x}`),
     competitionDataSources: [], kernelDataSources: [], modelDataSources: [], categoryIds: [],
     // a GPU kernel goes as a notebook saved in the browser does: no machine shape, no time limit (the default is
     // two T4s and Kaggle's own 12 hours). With machineShape "NvidiaTeslaT4" and a time limit set, every push waited
@@ -811,7 +825,7 @@ async function note(env, who, text) {
     const lines = [`${when} IST  ${who}: ${String(text).replace(/\s+/g, " ").slice(0, 1500)}`,
       ...(await get(env, "log", []))].slice(0, LOG_LINES);
     await put(env, "log", lines);
-    if (env.GOOGLE_REFRESH_TOKEN) await driveWrite(env, "short_telegram_log.txt", lines.join("\n") + "\n");
+    if (env.GOOGLE_REFRESH_TOKEN) await driveWrite(env, "kahani_telegram_log.txt", lines.join("\n") + "\n");
   } catch (err) {
     console.log("log:", String(err));
   }
@@ -840,7 +854,7 @@ async function sweepDrive(env) {
   }
   if (!job) return;
   const auth = await driveAuth(env);
-  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and name contains 'short_job_${job.id}'`;
+  const q = `'${env.DRIVE_FOLDER_ID}' in parents and trashed = false and name contains 'kahani_job_${job.id}'`;
   const files = (await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true` +
     `&pageSize=100&fields=files(id,name,size)&q=${encodeURIComponent(q)}`, { headers: auth }).then((r) => r.json())).files || [];
   let bytes = 0;
@@ -1042,7 +1056,7 @@ async function command(text, env) {
 // ---------- deploy check ----------
 
 async function check(env) {
-  const r = await fetch(`https://www.kaggle.com/api/v1/kernels/status?userName=${env.KAGGLE_USERNAME}&kernelSlug=${(await env.KV.get("gpu_kernel")) || "short-gpu"}`,
+  const r = await fetch(`https://www.kaggle.com/api/v1/kernels/status?userName=${env.KAGGLE_USERNAME}&kernelSlug=${(await env.KV.get("gpu_kernel")) || "kahani-gpu"}`,
     { headers: { Authorization: "Basic " + btoa(`${env.KAGGLE_USERNAME}:${env.KAGGLE_KEY}`) } });
   const plan = await get(env, "plan", { days: [] });
   const s = await state(env);

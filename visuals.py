@@ -148,8 +148,19 @@ STYLES = {
                     {"CLIPS": "0", "POSES": "0", "SD_MODEL": "stabilityai/stable-diffusion-xl-base-1.0",
                      "LORA": "ByteDance/SDXL-Lightning:1.0:sdxl_lightning_8step_lora.safetensors", "SD_SIZE": "1344x768",
                      "SD_STEPS": "8", "SD_SCHEDULER": "trailing", "SD_CFG": "2", "UPSCALE": "1", "WIDE": "1"}),
+    # Kahaniverse: the warm 3D animated family film look of the channel's own shorts; faces close enough to read
+    "kahani": ("3D animated movie still, Pixar style 3D render, cute expressive characters with big eyes, adults with "
+               "adult proportions, soft global illumination, warm cinematic light, rich detailed South Asian town "
+               "background, vibrant colours, shallow depth of field",
+               "photo, photorealistic, 2D, flat illustration, sketch, anime, manga, gore, horror, creepy, uncanny, "
+               "text, letters, words, signs, watermark, logo, signature, deformed hands, extra fingers, extra limbs, "
+               "blurry, low quality",
+               {"CLIPS": "0", "GRADE": "0", "BURN_SUBS": "1", "CARD": "1", "LANGUAGE": "hi", "FX_TITLES": "0",
+                "SD_MODEL": "stabilityai/stable-diffusion-xl-base-1.0",
+                "LORA": "ByteDance/SDXL-Lightning:1.0:sdxl_lightning_8step_lora.safetensors,artificialguybr/3DRedmond-V1:0.8",
+                "SD_SIZE": "1344x768", "SD_STEPS": "8", "SD_SCHEDULER": "trailing", "SD_CFG": "2", "UPSCALE": "1"}),
 }
-SHORT = {"sketch": "pencil sketch on white paper, animation concept art",
+SHORT = {"sketch": "pencil sketch on white paper, animation concept art", "kahani": "3D animated movie still",
          "storybook": "storybook illustration"}
 _pipe = _encoders = None
 

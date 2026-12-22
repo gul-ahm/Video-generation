@@ -109,6 +109,9 @@ def chatterbox_model(turbo):
     from visuals import device
     backend = os.getenv("CHATTER_BACKEND", "mlx") if device() == "mps" else "torch"
     dev = "cpu" if device() == "mps" else device()
+    if os.getenv("LANGUAGE", "en") != "en":  # Hindi and the others: the multilingual model, PyTorch only
+        from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+        return ChatterboxMultilingualTTS.from_pretrained(device=dev)
     if turbo and backend != "torch" and importlib.util.find_spec("chatterbox.tts_turbo_mlx"):
         from chatterbox.tts_turbo_mlx import ChatterboxTurboMLX
         return ChatterboxTurboMLX.from_pretrained()
@@ -140,17 +143,22 @@ def chatterbox_one(text, _rate, _pitch, voice, turbo=False):
     if getattr(model, "conds", True) is None:
         raise RuntimeError("this voice model needs a voice clip, set VOICE=assets/my_voice.m4a in .env")
     mlx = not turbo and type(model).__module__.endswith("_mlx")
+    lang = os.getenv("LANGUAGE", "en")
+    say = years if lang == "en" else str
     lively = float(os.getenv("EXAGGERATION", "0.6")) + (0.1 if text.endswith(("?", "...", "…")) else 0)
     chunks, words, t = [], [], 0.0
-    for sent in [x for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]:
+    for sent in [x for x in re.split(r"(?<=[.!?।])\s+", text) if x.strip()]:
         n = len(sent.split())
         for attempt in range(3):
             if turbo:
-                wav = model.generate(years(sent))
+                wav = model.generate(say(sent))
+            elif lang != "en":
+                wav = model.generate(sent, language_id=lang, exaggeration=lively, show_progress=False,
+                                     cfg_weight=float(os.getenv("CFG_WEIGHT", "0.45")))
             else:
                 opts = {"show_progress": False} if mlx else {}
                 with contextlib.redirect_stdout(io.StringIO()) if mlx else contextlib.nullcontext():
-                    wav = model.generate(years(sent), exaggeration=lively,
+                    wav = model.generate(say(sent), exaggeration=lively,
                                          cfg_weight=float(os.getenv("CFG_WEIGHT", "0.45")), **opts)
             wav = torch.as_tensor(wav).reshape(1, -1)
             wav = AF.resample(wav, model.sr, SR)[0].numpy() if model.sr != SR else wav[0].numpy()
@@ -172,7 +180,9 @@ def chatterbox_one(text, _rate, _pitch, voice, turbo=False):
     return pcm, [(a / speed, b / speed, w) for a, b, w in words]
 
 
-def speak(text, out, engine=None, voice=None, vary=True):
+def speak(text, out, engine=None, voice=None, vary=True, say=None):
+    """say: for each paragraph of text, what the voice reads instead (the Devanagari of a Roman Hinglish caption, the
+    same words in the same order); the word times come back with the caption's words."""
     engine = engine or os.getenv("TTS", "edge")
     voice = voice or os.getenv("VOICE") or ("default" if engine in ("chatterbox", "turbo") else "en-US-AndrewMultilingualNeural")
     if engine == "turbo" and voice == "default" and os.path.exists("assets/narrator.wav"):
@@ -181,13 +191,16 @@ def speak(text, out, engine=None, voice=None, vary=True):
         print("  chatterbox is not installed, run: python start.py --chatterbox. Using the Edge voice for now.")
         engine, voice = "edge", "en-US-AndrewMultilingualNeural"
     pars = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
+    read = [x or p for p, x in zip(pars, (say or []) + [None] * len(pars))]
     settings = [prosody(p, i) if vary else (int(os.getenv("VOICE_RATE", "-3%").rstrip("%")), 0) for i, p in enumerate(pars)]
     if engine == "edge":
-        results = asyncio.run(edge_all(pars, settings, voice))
+        results = asyncio.run(edge_all(read, settings, voice))
     else:
         one = kokoro_one if engine == "kokoro" else chatterbox_one
         extra = {"turbo": True} if engine == "turbo" else {}
-        results = [one(p, *s, voice, **extra) for p, s in zip(pars, settings)]
+        results = [one(p, *s, voice, **extra) for p, s in zip(read, settings)]
+    results = [(pcm, [(a, b, x) for (a, b, _), x in zip(w, p.split())] if p != r and len(w) == len(p.split()) else w)
+               for p, r, (pcm, w) in zip(pars, read, results)]
 
     buf, words, t = bytearray(), [], 0.0
     for p, (pcm, w) in zip(pars, results):
@@ -214,12 +227,17 @@ def narrate(chapters, folder):
     d = folder / "audio"
     d.mkdir(exist_ok=True)
     setup = "".join(os.getenv(k, "") for k in ("TTS", "VOICE", "VOICE_RATE", "EXAGGERATION", "CFG_WEIGHT", "SPEED",
-                                          "SENTENCE_GAP", "PARAGRAPH_GAP"))
+                                          "SENTENCE_GAP", "PARAGRAPH_GAP", "LANGUAGE"))
+    # a Kahaniverse story: the captions are Roman Hinglish, the voice reads the Devanagari of each paragraph
+    hindi = folder / "parts" / "hindi.json"
+    hindi = json.loads(hindi.read_text(encoding="utf-8")) if hindi.exists() else {}
+    says = [[hindi.get(" ".join(p.split())) for p in ch["text"].split("\n") if p.strip()] if hindi else None
+            for ch in chapters]
     files = []
     for i, ch in enumerate(chapters):
-        key = hashlib.md5((setup + ch["text"]).encode()).hexdigest()[:8]
+        key = hashlib.md5((setup + ch["text"] + json.dumps(says[i], ensure_ascii=False)).encode()).hexdigest()[:8]
         files.append([str(d / f"{i:02d}_{key}{x}") for x in (".wav", ".json", ".words.json")])
-    todo = [(i, ch["text"], *f) for i, (ch, f) in enumerate(zip(chapters, files)) if not os.path.exists(f[2])]
+    todo = [(i, ch["text"], *f, says[i]) for i, (ch, f) in enumerate(zip(chapters, files)) if not os.path.exists(f[2])]
     if todo and os.getenv("TTS") in ("chatterbox", "turbo"):
         # one process per chapter: the MPS memory chatterbox holds grows with every chapter (a long video ran out
         # of it on chapter 8), and only ending the process gives it all back
@@ -236,11 +254,11 @@ def make(total, todo):
     (<n>.words.json). Chatterbox guesses times inside a sentence, so align.py fixes them; Edge and Kokoro report
     real word times already."""
     import align
-    for i, text, audio, cues, final in todo:
+    for i, text, audio, cues, final, *say in todo:
         if not os.path.exists(cues):
             t = time.time()
             print(f"  voice {i + 1}/{total}", flush=True)
-            Path(cues).write_text(json.dumps(speak(text, audio)), encoding="utf-8")
+            Path(cues).write_text(json.dumps(speak(text, audio, say=say[0] if say else None)), encoding="utf-8")
             print(f"  voice {i + 1}/{total} took {(time.time() - t) / 60:.1f} min for {length(audio) / 60:.1f} min of "
                   "speech", flush=True)
         words = json.loads(Path(cues).read_text(encoding="utf-8"))
