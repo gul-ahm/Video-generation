@@ -1238,6 +1238,75 @@ class Research(unittest.TestCase):
             self.assertNotIn("[0]", script, "the mark never reaches the voice")
 
 
+class Script(unittest.TestCase):
+    """The story in the channel's voice (voice.md), shaped by yt-script: a scored hook, a fact told once."""
+
+    def write(self):
+        sys.path.insert(0, str(ROOT / "documentary"))
+        import write
+        return write
+
+    def test_a_fact_the_ledger_words_three_ways_is_told_once(self):
+        write = self.write()
+        claims = [{"id": 1, "status": "reported", "sources": [1], "claim": "Shurahbil ibn Amr killed the envoy al-Harith ibn Umayr al-Azdi near Mu'tah."},
+                  {"id": 2, "status": "confirmed", "sources": [1, 2], "claim": "The envoy Al-Haarith ibn 'Umayr Al-Azdi was killed by Shurahbil ibn 'Amr."},
+                  {"id": 3, "status": "confirmed", "sources": [3], "claim": "Khalid broke nine swords in his hand during the fighting."}]
+        self.assertEqual([c["id"] for c in write.distinct(claims)], [2, 3], "the better sourced wording stays")
+
+    def test_the_voice_check_finds_a_banned_phrase_a_repeat_and_one_opening_three_times(self):
+        write = self.write()
+        before = "Khalid broke nine swords in his hand during the fighting at Mu'tah. [3]"
+        text = ("According to Sahih al-Bukhari, nine swords broke in the hand of Khalid during the fighting. [3] "
+                "The army fell back. The army held the ridge. The army marched home.")
+        found = write.problems(text, before)
+        self.assertTrue(any('"according to"' in x for x in found))
+        self.assertTrue(any("tells again" in x and "nine swords" in x for x in found))
+        self.assertTrue(any('3 sentences open with "the army' in x for x in found))
+        self.assertEqual(write.problems("The army marched home at night.", before), [])
+
+    def test_the_best_of_the_hooks_is_kept_and_a_weak_set_gets_five_more(self):
+        write = self.write()
+        weak = {"title": "Mu'tah", "hooks": [{"text": "A single act of violence shattered the fragile peace between two worlds."}]}
+        strong = "You were told 3,000 men lost at Mu'tah. Why did 100,000 Romans never catch them before dark?"
+        asked = []
+        llm = lambda prompt, **kw: asked.append(prompt) or {"hooks": [{"formula": "The Question", "text": strong}]}
+        with mock.patch.object(write.writer, "llm", llm):
+            got = write.hook(weak, [])
+        self.assertEqual(got["text"], strong)
+        self.assertGreaterEqual(got["score"], write.HOOK_FLOOR)
+        self.assertIn("weak on", asked[0])
+        with mock.patch.object(write.writer, "llm", side_effect=AssertionError("a good hook needs no second try")):
+            self.assertEqual(write.hook({"title": "Mu'tah", "hooks": [{"text": strong}]}, [])["text"], strong)
+
+    def test_the_film_opens_on_its_hook_and_turn_and_ends_on_the_payoff_and_one_ask(self):
+        write = self.write()
+        prompts = []
+        strong = "You were told 3,000 men lost at Mu'tah. Why did 100,000 Romans never catch them before dark?"
+
+        def llm(prompt, as_json=False, **kw):
+            prompts.append(prompt)
+            if prompt.startswith("Plan a"):
+                return {"title": "T", "thumb": "x", "question": "why they survived", "hooks": [{"text": strong}],
+                        "turn": "This is how they walked out.", "payoff": "Khalid's night move.", "close": "Which commander would you follow?",
+                        "chapters": [{"title": "One", "idea": "the trap", "claims": [1]}, {"title": "Two", "claims": [2]},
+                                     {"title": "Three", "claims": [3]}]}
+            if as_json:
+                return {"prompts": ["Wide shot"] * 40}
+            n = sum(p.startswith("You are writing") for p in prompts)
+            return f"Chapter text number {n} tells claim {n}. [{n}] " + "word " * 700
+        claims = [{"id": k, "status": "confirmed", "claim": f"Fact number {k} about the march.", "sources": [k]} for k in (1, 2, 3)]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(write.writer, "llm", llm), \
+                mock.patch.object(write.writer, "say"), mock.patch.object(write.assets, "quote_shots", lambda c, f: {}):
+            write.script("T", 8, claims, [], Path(d))
+            check = json.loads((Path(d) / "parts" / "voice_check.json").read_text())
+        chapters = [p for p in prompts if p.startswith("You are writing")]
+        self.assertIn(f'Open with these exact words: "{strong}"', chapters[0])
+        self.assertIn("This is how they walked out.", chapters[0])
+        self.assertIn("Which commander would you follow?", chapters[2])
+        self.assertIn("1. (confirmed) Fact number 1", chapters[1].split("ALREADY TOLD IN THE FILM")[1].split("CLAIMS")[0])
+        self.assertEqual(check["hook"]["text"], strong)
+        self.assertEqual(len(check["chapters"]), 3)
+
 class Thumbnail(unittest.TestCase):
     """The confirmed design (c6, 27 Nov): two numbers the sources state, a red VS, labels, a year tag and a question."""
     claims = [{"id": 1, "status": "confirmed", "claim": "Mehmed II was 21 years old when he took the city in 1453."},
