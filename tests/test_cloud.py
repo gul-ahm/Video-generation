@@ -170,7 +170,7 @@ class Deploy(unittest.TestCase):
         import cloud
         tgz = self.commit(files)
 
-        def get(url, timeout):
+        def get(url, timeout, headers=None):
             return types.SimpleNamespace(json=lambda: {"sha": "abc1234567"}, content=tgz, raise_for_status=lambda: None)
         ran = types.SimpleNamespace(returncode=0 if tests_pass else 1, stderr="Ran 3 tests\n\nOK" if tests_pass else "FAILED")
         with mock.patch.object(cloud, "ROOT", root), mock.patch("requests.get", get), \
@@ -197,7 +197,7 @@ class Deploy(unittest.TestCase):
         import cloud
         root = Path(tempfile.mkdtemp())
         tgz = self.commit({"make.py": "new"})
-        get = lambda url, timeout: types.SimpleNamespace(json=lambda: {"sha": "abc1234567"}, content=tgz,
+        get = lambda url, timeout, headers=None: types.SimpleNamespace(json=lambda: {"sha": "abc1234567"}, content=tgz,
                                                          raise_for_status=lambda: None)
         ran = types.SimpleNamespace(returncode=0, stderr="OK")
         with mock.patch.object(cloud, "ROOT", root), mock.patch("requests.get", get), \
@@ -211,8 +211,9 @@ class Deploy(unittest.TestCase):
         root, tgz, asked = Path(tempfile.mkdtemp()), self.commit({"make.py": "new"}), []
         full = "72b0a1fb9ddbfb0db05c5b237837d46f9d72cd5b"
 
-        def get(url, timeout):
+        def get(url, timeout, headers=None):
             asked.append(url)
+            self.assertIn("history-studio-deploy", headers["User-Agent"], "GitHub throttles requests' own agent")
             return types.SimpleNamespace(json=lambda: {"message": "No commit found"}, content=tgz, raise_for_status=lambda: None)
         ran = types.SimpleNamespace(returncode=0, stderr="OK")
         with mock.patch.object(cloud, "ROOT", root), mock.patch("requests.get", get), \

@@ -104,13 +104,16 @@ def deploy(ref="main", upload=True):
     (deploy <commit> --no-sync) leaves the datasets as they are: a kernel waiting in Kaggle's queue checks the code
     version when it starts, and a sync in between would stop it."""
     import requests
-    sha = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else None  # a full commit needs no lookup (1 Jan: twice KeyError)
+    # GitHub throttles its commits endpoint for requests' own agent (429 "temporarily being throttled", 1 Jan) while
+    # curl's goes through: it asks every caller to name itself
+    agent = {"User-Agent": f"history-studio-deploy ({REPO})"}
+    sha = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else None  # a full commit needs no lookup
     if not sha:
-        got = requests.get(f"https://api.github.com/repos/{REPO}/commits/{ref}", timeout=60).json()
+        got = requests.get(f"https://api.github.com/repos/{REPO}/commits/{ref}", headers=agent, timeout=60).json()
         sha = got.get("sha")
         if not sha:
             raise SystemExit(f"deploy: GitHub gave no commit for {ref} ({str(got)[:200]}); try again in a minute")
-    r = requests.get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", timeout=600)
+    r = requests.get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", headers=agent, timeout=600)
     r.raise_for_status()
     backup = ROOT / "_ref" / f"before_{sha[:7]}_{time.strftime('%m%d_%H%M')}.tgz"
     backup.parent.mkdir(exist_ok=True)
