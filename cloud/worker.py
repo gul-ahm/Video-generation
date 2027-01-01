@@ -67,11 +67,12 @@ def kv_files(cf=None, space=None, version=None):
     cf = cf or Cloudflare()
     space = space or cf.kv()
     cf.put(space, "kernel", (HERE / "kernel.py").read_text())
+    cf.put(space, "daily", (HERE / "daily_gpu.py").read_text())  # the worker starts the daily notebook itself
     if version:
         cf.put(space, "code_version", version)
     if (ROOT / "plan.json").exists():
         cf.put(space, "plan", (ROOT / "plan.json").read_text())
-    print("  worker: kernel.py and plan.json in KV", flush=True)
+    print("  worker: kernel.py, daily_gpu.py and plan.json in KV", flush=True)
 
 
 def deploy():

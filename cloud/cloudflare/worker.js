@@ -554,6 +554,27 @@ async function kaggleStatus(env, kernel) {
 const QUEUED = 30, REQUEUES = 3;
 const DAILY = "studio-gpu-daily";  // the notebook Kaggle starts on its own schedule: cloud/daily_gpu.py
 const dailyLink = (env) => `https://www.kaggle.com/code/${env.KAGGLE_USERNAME}/${DAILY}/edit`;
+const DAILY_EVERY = 2;  // hours between two runs of the daily notebook the worker starts itself
+
+// The daily notebook run now, as cloud.py daily runs it: on 23 November it had a GPU at once while the API's session
+// waited, and took the videos over (/claim). The worker starts it when its own sessions stay queued, so a long queue
+// no longer waits for someone to click Save Version (day 22 to 24 stood in it from 23 December to 1 January).
+async function pushDaily(env, why) {
+  const last = Number(await env.KV.get("daily_pushed")) || 0;
+  const code = await env.KV.get("daily");
+  if (!code || Date.now() - last < DAILY_EVERY * 3600e3) return false;
+  const me = env.KAGGLE_USERNAME;
+  await env.KV.put("daily_pushed", String(Date.now()));
+  const out = await kaggleApi(env, "SaveKernel", {
+    slug: `${me}/${DAILY}`, newTitle: DAILY, text: notebook(code), language: "python", kernelType: "notebook",
+    isPrivate: true, enableGpu: true, enableTpu: false, enableInternet: true, kernelExecutionType: "SAVE_AND_RUN_ALL",
+    datasetDataSources: ["code-good", "assets", "secrets"].map((x) => `${me}/history-studio-${x}`),
+    competitionDataSources: [], kernelDataSources: [], modelDataSources: [], categoryIds: [],
+  }).catch((err) => ({ error: String(err) }));
+  await say(env, out.error ? `The daily notebook could not be started (${String(out.error).slice(0, 150)}).`
+    : `${why} The daily notebook ${DAILY} was started to take them over; it runs again in ${DAILY_EVERY} h while they wait.`);
+  return !out.error;
+}
 
 // the daily notebook has started: it takes every daily video that waits for the GPU, from the queued API session too
 // (deleted, so it cannot start later and use the hours again). Test and smoke films run the newest code, which the
@@ -639,9 +660,10 @@ async function watch(env, s) {
       // two of its four hours left before this counted it as lost and pushed it to the back of the queue again
       // the GPU session's videos wait their turn inside it: only Kaggle's own session limit ends that one
       if (key === "gpu" && status === "queued" && u.state === "pushed") {
-        if (!requeued && u.kernel !== DAILY && (u.requeues || 0) < REQUEUES && Date.now() - u.at > QUEUED * 60e3) {
+        if (!requeued && Date.now() - u.at > QUEUED * 60e3) {
           requeued = true;
-          await requeueGpu(env, s, u);
+          if (u.kernel !== DAILY && (u.requeues || 0) < REQUEUES) await requeueGpu(env, s, u);
+          if (job.day) await pushDaily(env, `The GPU session of day ${job.day} has waited ${Math.round((Date.now() - u.at) / 60e3)} min in Kaggle's queue.`);
         }
         continue;
       }

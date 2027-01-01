@@ -7,7 +7,7 @@ import worker from "./worker.js";
 
 // Kaggle's status of a kernel: the GPU kernel ended (nothing of ours or anyone's is there), the others running
 function world({ refuse = () => false, status = (url) => (url.includes("studio-gpu") ? "complete" : "running"), perDay = 1 } = {}) {
-  const kv = new Map(), told = [], pushes = [], deleted = [], buttons = [];
+  const kv = new Map(), told = [], pushes = [], deleted = [], buttons = [], dailies = [];
   const KV = {
     get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v), delete: async (k) => kv.delete(k),
     list: async ({ prefix }) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
@@ -17,6 +17,10 @@ function world({ refuse = () => false, status = (url) => (url.includes("studio-g
     if (String(url).includes("DeleteKernel")) {
       deleted.push(body.kernelSlug);
       return new Response("{}");
+    }
+    if (String(url).includes("SaveKernel") && body.slug.endsWith("/studio-gpu-daily")) {
+      dailies.push(body);
+      return new Response(JSON.stringify({ ref: body.slug }));
     }
     if (String(url).includes("kernels/push") || String(url).includes("SaveKernel")) {
       const text = body.kernelType === "notebook" ? JSON.parse(body.text).cells[0].source : body.text;
@@ -50,7 +54,7 @@ function world({ refuse = () => false, status = (url) => (url.includes("studio-g
   const button = (data) => worker.fetch(new Request("https://w/telegram", {
     method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "s" },
     body: JSON.stringify({ callback_query: { id: "q", data, message: { chat: { id: 7 }, message_id: 2 } } }) }), env);
-  return { kv, told, buttons, pushes, deleted, env, call, last, report, state, telegram, button, tick: () => call("/tick") };
+  return { kv, told, buttons, pushes, deleted, dailies, env, call, last, report, state, telegram, button, tick: () => call("/tick") };
 }
 
 async function toParts(w, chapters = 3) {
@@ -445,6 +449,28 @@ test("the queue message carries the daily notebook's link, and the daily noteboo
   await w.tick();
   assert.equal(w.deleted.length, deleted);
   assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 2);
+});
+
+test("a session the queue keeps after its requeues starts the daily notebook, at most every two hours", async () => {
+  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+  w.kv.set("daily", "print('daily')");
+  const ids = await twoWaiting(w);
+  const age = (min, requeues) => { for (const id of ids) { const k = `unit:${id}:gpu`; w.kv.set(k, JSON.stringify({ ...JSON.parse(w.kv.get(k)), at: Date.now() - min * 60e3, requeues })); } };
+  age(31, 3);
+  await w.tick();
+  assert.equal(w.dailies.length, 1, "the requeues are spent, the notebook goes");
+  assert.equal(w.dailies[0].kernelExecutionType, "SAVE_AND_RUN_ALL");
+  assert.deepEqual(w.dailies[0].datasetDataSources, ["u/history-studio-code-good", "u/history-studio-assets", "u/history-studio-secrets"]);
+  assert.match(JSON.parse(w.dailies[0].text).cells[0].source, /daily/);
+  assert.match(w.told.at(-1), /waited 31 min in Kaggle's queue.*studio-gpu-daily was started/);
+  const gpu = w.pushes.filter((r) => r.stage === "gpu").length;
+  age(200, 3);
+  await w.tick();
+  assert.equal(w.dailies.length, 1, "not again within two hours");
+  assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, gpu, "and no fourth requeue");
+  w.kv.set("daily_pushed", String(Date.now() - 2.1 * 3600e3));
+  await w.tick();
+  assert.equal(w.dailies.length, 2);
 });
 
 test("/hold stops a batch that waits, and its videos come first in the next one", async () => {
