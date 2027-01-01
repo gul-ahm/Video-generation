@@ -104,7 +104,12 @@ def deploy(ref="main", upload=True):
     (deploy <commit> --no-sync) leaves the datasets as they are: a kernel waiting in Kaggle's queue checks the code
     version when it starts, and a sync in between would stop it."""
     import requests
-    sha = requests.get(f"https://api.github.com/repos/{REPO}/commits/{ref}", timeout=60).json()["sha"]
+    sha = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else None  # a full commit needs no lookup (1 Jan: twice KeyError)
+    if not sha:
+        r = requests.get(f"https://api.github.com/repos/{REPO}/commits/{ref}", timeout=60)
+        sha = r.json().get("sha") if r.ok else None
+        if not sha:
+            raise SystemExit(f"deploy: GitHub gave no commit for {ref} ({r.status_code} {r.text[:200]}); try again in a minute")
     r = requests.get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", timeout=600)
     r.raise_for_status()
     backup = ROOT / "_ref" / f"before_{sha[:7]}_{time.strftime('%m%d_%H%M')}.tgz"
