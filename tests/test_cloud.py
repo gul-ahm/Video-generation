@@ -206,6 +206,24 @@ class Deploy(unittest.TestCase):
             cloud.deploy("main")
         synced.assert_not_called()
 
+    def test_a_full_commit_is_fetched_without_asking_the_api_and_an_empty_answer_says_why(self):
+        import cloud
+        root, tgz, asked = Path(tempfile.mkdtemp()), self.commit({"make.py": "new"}), []
+        full = "72b0a1fb9ddbfb0db05c5b237837d46f9d72cd5b"
+
+        def get(url, timeout):
+            asked.append(url)
+            return types.SimpleNamespace(json=lambda: {"message": "No commit found"}, content=tgz, raise_for_status=lambda: None)
+        ran = types.SimpleNamespace(returncode=0, stderr="OK")
+        with mock.patch.object(cloud, "ROOT", root), mock.patch("requests.get", get), \
+                mock.patch.object(cloud.subprocess, "run", return_value=ran), mock.patch.object(cloud, "sync"), \
+                mock.patch.object(cloud, "busy", return_value=["Day 5"]):
+            cloud.deploy(full)
+            self.assertFalse(any("api.github.com" in u for u in asked))
+            self.assertEqual((root / "DEPLOYED").read_text().strip(), full)
+            with self.assertRaisesRegex(SystemExit, "No commit found"):
+                cloud.deploy("main")
+
     def test_failed_tests_put_the_old_files_back(self):
         root = Path(tempfile.mkdtemp())
         (root / "make.py").write_text("old")
