@@ -326,9 +326,13 @@ def video(stage):
         import drive
         if drive.find(f"job_{RUN['id']}.tgz"):
             state("get")
-            if (folder() / "script.md").exists():
+            if (folder() / "parts" / "voice_check.json").exists():
                 print("research: the script and sources on Drive are kept, nothing is researched again", flush=True)
                 return hook("done")
+            if (folder() / "script.md").exists():  # the old writer's script: the claims stay, the story is told again
+                (folder() / "script.md").unlink()
+                shutil.rmtree(folder() / "parts", ignore_errors=True)
+                print("research: the script was the old writer's; it is written again from the claims kept", flush=True)
             kept = sorted(p.name for p in (folder() / "research").glob("*.json")) if (folder() / "research").exists() else []
             print(f"research: goes on from what the last run kept ({len(kept)} files)", flush=True)
     if stage != "research":

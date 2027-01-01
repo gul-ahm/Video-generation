@@ -15,7 +15,7 @@
 //   /settings     the upload settings, asked once with their options; title, description, hashtags and captions
 //                 are made by the studio, paid promotion and AI use are always "No"
 //   /ready        every video waiting for its Yes or No, sent again with the buttons
-//   /status /next /day N /pause /resume /hold /perday N /starthour H /help
+//   /status /next /day N /pause /resume /hold /redo /perday N /starthour H /help
 //
 // State lives in KV: "state", "plan", "kernel" (cloud/kernel.py), "settings", "job:<id>", "await".
 // The Kaggle kernels report back on /hook with the shared secret; cloud.py uses /start and /tick.
@@ -43,6 +43,7 @@ const HELP = `History Studio
 /day N  start day N now
 /pause  stop the automatic start, /resume  start it again (/resume 2 goes on from day 2)
 /hold  stop the batch's videos where they are, while nothing of theirs runs on Kaggle; they come first next batch
+/redo  the batch's scripts written again by the newest code, before their GPU starts (research kept); pauses
 /perday N  videos made a day (now 3), /starthour H  when the day's videos begin, India time (now 6)
 /settings  choose the upload settings (/settings reset to choose again)
 /ready  the videos waiting for Yes or No, with the buttons again
@@ -389,6 +390,33 @@ async function hold(env, s) {
   s.batch = null;
   await put(env, "state", s);
   return `Held: ${jobs.map((j) => `day ${j.day}`).join(", ")}. They come first in the next batch (/resume).`;
+}
+
+// The batch made again from its research, before the GPU has started: a session Kaggle only queues is dropped
+// (days 22 to 24 waited there nine days with the old writer's scripts). The claims on Drive stay and the research
+// stage writes the script again on the code the daily videos run, so the start stays paused until /resume: first
+// the smoke film makes the newest code theirs.
+async function redo(env, s) {
+  const jobs = await batchJobs(env, s);
+  if (!jobs.length) return "No video is running.";
+  const queued = new Set();
+  for (const job of jobs) {
+    const all = await units(env, job);
+    const busy = Object.entries(all).filter(([k, u]) => u.state === "running" || (u.state === "pushed" && (k !== "gpu" || u.started)));
+    if (busy.length) return `Day ${job.day} has ${busy.map(([k]) => k).join(", ")} on Kaggle now; send /redo after it.`;
+    if (all.gpu?.state === "pushed" && all.gpu.kernel !== DAILY) queued.add(all.gpu.kernel);
+  }
+  for (const k of queued) await kaggleApi(env, "DeleteKernel", { userName: env.KAGGLE_USERNAME, kernelSlug: k }).catch(() => null);
+  for (const job of jobs) {
+    for (const k of Object.keys(await units(env, job))) await env.KV.delete(unitKey(job, k));
+    await put(env, `job:${job.id}`, { ...job, status: "held", error: "made again with /redo" });
+  }
+  s.retry = [...new Set([...jobs.map((j) => j.day), ...(s.retry || [])])];
+  s.batch = null;
+  s.paused = true;
+  await put(env, "state", s);
+  return `Stopped before the GPU: ${jobs.map((j) => `day ${j.day}`).join(", ")}. Their research is kept and their scripts are ` +
+    "written again. The start is paused: run cloud.py smoke so the daily videos get the newest code, then send /resume.";
 }
 
 // the batch is over when none of its videos runs any more
@@ -1007,6 +1035,7 @@ async function command(text, env) {
     return tick(env);
   }
   if (cmd === "/hold") return say(env, await hold(env, s));
+  if (cmd === "/redo") return say(env, await redo(env, s));
   if (cmd === "/perday" || cmd === "/starthour") {
     const n = Number(arg);
     if (!(n >= (cmd === "/perday" ? 1 : 0) && n <= (cmd === "/perday" ? 8 : 23))) return say(env, `Send it like: ${cmd} 4`);

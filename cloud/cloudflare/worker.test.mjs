@@ -473,6 +473,30 @@ test("a session the queue keeps after its requeues starts the daily notebook, at
   assert.equal(w.dailies.length, 2);
 });
 
+test("/redo drops a GPU session Kaggle only queues, keeps nothing of the batch and pauses the start", async () => {
+  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+  const ids = await twoWaiting(w);
+  const kernel = JSON.parse(w.kv.get(`unit:${ids[0]}:gpu`)).kernel;
+  assert.match(await w.telegram("/redo"), /Stopped before the GPU: day 1, day 2.*written again.*cloud.py smoke/);
+  assert.ok(w.deleted.includes(kernel), "the queued session cannot start later and use the hours");
+  const s = w.state();
+  assert.deepEqual([s.batch, s.retry, s.paused], [null, [1, 2], true]);
+  for (const id of ids) assert.equal([...w.kv.keys()].filter((k) => k.startsWith(`unit:${id}:`)).length, 0, "research runs again");
+  await w.tick();
+  assert.equal(w.pushes.filter((r) => r.stage === "research").length, 2, "nothing starts while paused");
+  await w.telegram("/resume");
+  await w.tick();
+  assert.deepEqual(w.pushes.filter((r) => r.stage === "research").slice(-2).map((r) => r.day), [1, 2]);
+});
+
+test("/redo waits while a GPU session has begun", async () => {
+  const w = world({ perDay: 2, status: () => "running" });
+  const ids = await twoWaiting(w);
+  const k = `unit:${ids[0]}:gpu`;
+  w.kv.set(k, JSON.stringify({ ...JSON.parse(w.kv.get(k)), started: Date.now() }));
+  assert.match(await w.telegram("/redo"), /has gpu on Kaggle now/);
+});
+
 test("/hold stops a batch that waits, and its videos come first in the next one", async () => {
   const w = world({ perDay: 2, status: () => "running" });
   await w.tick();
