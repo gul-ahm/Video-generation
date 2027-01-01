@@ -1186,14 +1186,29 @@ class ResearchOnce(unittest.TestCase):
         import drive
         said = []
 
+        film = home / "output" / "siege"
+
         def get(direction):
-            (home / "output" / "siege").mkdir(parents=True)
-            (home / "output" / "siege" / "script.md").write_text("# Siege")
+            if direction != "get":
+                return
+            (film / "parts").mkdir(parents=True, exist_ok=True)
+            (film / "script.md").write_text("# Siege")
+            (film / "parts" / "ch01.txt").write_text("the old writer's chapter")
         with mock.patch.object(drive, "find", return_value="file1"), mock.patch.object(k, "state", get), \
                 mock.patch.object(k, "hook", lambda event, **kw: said.append(event)), mock.patch.object(k, "work") as work:
             k.video("research")
+        work.assert_called_once()  # the old writer's script: the claims stay, the story is written again
+        self.assertFalse((film / "script.md").exists() or (film / "parts").exists())
+
+        def new_writer(direction):
+            get(direction)
+            if direction == "get":
+                (film / "parts" / "voice_check.json").write_text("{}")
+        with mock.patch.object(drive, "find", return_value="file1"), mock.patch.object(k, "state", new_writer), \
+                mock.patch.object(k, "hook", lambda event, **kw: said.append(event)), mock.patch.object(k, "work") as work:
+            k.video("research")
         work.assert_not_called()
-        self.assertEqual(said, ["done"])
+        self.assertEqual(said[-1], "done")
         smoke = kernel({**run, "day": 0}, Path(tempfile.mkdtemp()))
         with mock.patch.object(drive, "find", return_value="file1") as found, mock.patch.object(smoke, "work"), \
                 mock.patch.object(smoke, "state"), mock.patch.object(smoke, "hook"):
