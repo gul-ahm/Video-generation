@@ -1178,6 +1178,43 @@ class Upload(unittest.TestCase):
         self.assertEqual(puts, ["bytes 0-99/100", "bytes */100", "bytes 40-99/100"])
 
 
+class MacGpu(unittest.TestCase):
+    """cloud.py gpu: the GPU stage of a waiting video on this Mac's Apple GPU, as the worker hands it over."""
+
+    def test_the_stage_runs_here_on_this_folder_with_the_mac_settings(self):
+        import cloud
+        run = {"id": "smoke", "title": "Smoke", "slug": "smoke", "stage": "gpu", "nonce": "n", "day": 0, "kernel": "mac"}
+        code = (ROOT / "cloud" / "kernel.py").read_text().replace("__RUN__", json.dumps(run))
+        posted, ran = [], []
+
+        def post(url, json, headers, timeout):
+            posted.append((url, json))
+            return Answer(body={"message": "GPU session started on the Mac for day 0.", "smoke": True, "code": code})
+
+        def sub(cmd, cwd, env, check):
+            ran.append((Path(cmd[-1]).read_text(), env, cwd))
+        with mock.patch("requests.post", post), mock.patch.object(cloud.subprocess, "run", sub), \
+                mock.patch.object(cloud, "stamp", return_value="c2"), \
+                mock.patch("drive.env", return_value={"WORKER_URL": "https://w", "HOOK_SECRET": "s"}):
+            self.assertTrue(cloud.gpu_here())
+        self.assertEqual(posted, [("https://w/claim", {"version": "c2", "here": True})])
+        text, env, cwd = ran[0]
+        self.assertEqual(text, code)
+        self.assertEqual(cwd, cloud.ROOT)
+        self.assertEqual((env["STUDIO_HOME"], env["CHATTER_BACKEND"], env["KAGGLE"], env["SD_SIZE"], env["SMOKE"]),
+                         (str(cloud.ROOT), "mlx", "0", "1344x768", "1"))
+
+    def test_the_kernel_on_the_mac_neither_unpacks_nor_installs(self):
+        with mock.patch.dict(os.environ, {"STUDIO_HOME": "/Volumes/External/youtube/history_studio"}):
+            k = kernel({"id": "a", "title": "A", "slug": "a", "stage": "gpu", "nonce": "n", "day": 0})
+        self.assertEqual(k.HOME, Path("/Volumes/External/youtube/history_studio"))
+        with mock.patch.object(k, "unpack", side_effect=AssertionError("no Kaggle datasets here")), \
+                mock.patch.object(k, "install", side_effect=AssertionError("the Mac's venv stays as it is")), \
+                mock.patch.object(k, "hook", return_value={}), mock.patch.object(k, "video") as video:
+            k.main()
+        video.assert_called_once_with("gpu")
+
+
 class ResearchOnce(unittest.TestCase):
     def test_a_daily_video_researched_before_keeps_its_script_and_sources(self):
         home = Path(tempfile.mkdtemp())

@@ -395,6 +395,31 @@ async function twoWaiting(w) {
   return [...new Set(w.pushes.filter((x) => x.stage === "research").map((x) => x.id))];
 }
 
+test("the Mac takes the smoke film on the synced code, the notebook never does, and Kaggle is not asked about it", async () => {
+  const w = world({ status: (url) => (url.includes("studio-gpu") ? "queued" : "error") });
+  w.kv.set("good_version", "g1");
+  w.kv.set("code_version", "c2");
+  await w.call("/start", { day: 0, title: "Smoke test", subject: "x", minutes: 1, smoke: true });
+  await w.report(w.last("research"), "done");
+  const api = w.last("gpu");
+  assert.match((await w.call("/claim", { version: "g1" })).message, /No video waits/, "the daily notebook leaves it");
+  assert.match((await w.call("/claim", { version: "g1", here: true })).message, /This Mac has code g1, the video runs c2/);
+  const got = await w.call("/claim", { version: "c2", here: true });
+  assert.match(got.message, /started on the Mac for day 0/);
+  assert.equal(got.smoke, true);
+  const run = JSON.parse(got.code.match(/RUN = (.*)/)[1]);
+  assert.deepEqual([run.kernel, run.code, run.smoke], ["mac", "c2", true]);
+  assert.deepEqual(w.deleted, [api.kernel.split("/")[1]], "its queued Kaggle session goes");
+  const job = { ...run, ...run.jobs[0] };
+  await w.report(job, "stage");
+  for (let i = 0; i < 3; i++) await w.tick();  // Kaggle says error for every name here: the Mac's unit is not asked
+  const id = run.jobs[0].id;
+  assert.equal(JSON.parse(w.kv.get(`unit:${id}:gpu`)).state, "running");
+  await w.report(job, "done", { chapters: 1 });
+  assert.equal(Object.values(w.state().gpu).reduce((a, b) => a + b, 0), 0, "no Kaggle GPU hours counted");
+  assert.equal(w.pushes.filter((r) => r.stage === "part").length, 1, "the chapters follow on Kaggle");
+});
+
 test("the daily notebook takes the videos the queued API session holds, and only it is listened to", async () => {
   const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
   w.kv.set("good_version", "g1");

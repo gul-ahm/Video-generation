@@ -220,16 +220,47 @@ def smoke():
     if "still running" in ask("/start", {"day": 0, "title": title, "subject": subject, "minutes": 1, "smoke": True}):
         raise SystemExit("a video started in the meantime; run the smoke film again later")
     cf, key = worker.Cloudflare(), f"job:{push.job(title)['id']}"
-    space = cf.kv()
+    space, gpu = cf.kv(), f"unit:{push.job(title)['id']}:gpu"
     for _ in range(180):  # three hours at most; a smoke film takes about forty minutes
         time.sleep(60)
         job = json.loads(cf.get(space, key) or "{}")
         if job.get("status") not in (None, "running"):
             break
+        u = json.loads(cf.get(space, gpu) or "{}")  # its voice and pictures on this Mac, not after Kaggle's queue
+        if u.get("state") in ("waiting", "pushed") and u.get("kernel") != MAC_KERNEL:
+            gpu_here()
     if job.get("status") != "ready":
         raise SystemExit(f"smoke film {job.get('status', 'not started')}: {job.get('error', '')[:600]}\n"
                          "The daily videos keep the code they had.")
     promote()
+
+
+MAC_KERNEL = "mac"  # the worker's name for a GPU session on this Mac
+# the settings kernel.py's unpack gives a Kaggle stage, for the Mac: the voice on MLX, the pictures drawn here on the
+# Apple GPU at Kaggle's size and steps, under the names the chapter machines on Kaggle look for (IMAGE_ENGINE)
+MAC_GPU = {"CLOUD": "1", "KAGGLE": "0", "KAGGLE_LOCAL": "0", "MAC_PICTURES": "1", "CHATTER_BACKEND": "mlx",
+           "IMAGE_ENGINE": "local", "SD_SIZE": "1344x768", "SD_STEPS": "6", "ASK_CLEAN": "0", "PREWRITE": "0", "STRICT": "1"}
+
+
+def gpu_here():
+    """The GPU stage (voice, pictures, picture check) on this Mac for the videos that wait for it, the smoke film
+    too: from 23 December Kaggle's T4 queue held every session, on 2 January a browser session stood at 1348. The
+    worker hands over the same kernel.py stage a Kaggle session gets; it runs on this folder and reports as one."""
+    import drive
+    import requests
+    w = drive.env("worker")
+    r = requests.post(w["WORKER_URL"] + "/claim", json={"version": stamp(), "here": True},
+                      headers={"X-Studio-Secret": w["HOOK_SECRET"]}, timeout=120)
+    r.raise_for_status()
+    got = r.json()
+    print(" ", got["message"], flush=True)
+    if not got.get("code"):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "kernel.py").write_text(got["code"])
+        env = {**os.environ, **MAC_GPU, "STUDIO_HOME": str(ROOT), "STUDIO_WORK": d, **({"SMOKE": "1"} if got.get("smoke") else {})}
+        subprocess.run([sys.executable, "-u", str(Path(d) / "kernel.py")], cwd=ROOT, env=env, check=True)
+    return True
 
 
 def promote():
@@ -330,6 +361,8 @@ if __name__ == "__main__":
         deploy(next((a for a in args[1:] if not a.startswith("--")), "main"), upload="--no-sync" not in args)
     elif args[:1] == ["sync"]:
         sync()
+    elif args == ["gpu"]:
+        gpu_here()
     elif args[:1] == ["send"] and len(args) == 2:
         send(args[1])
     elif args[:1] == ["day"] and len(args) in (2, 3):

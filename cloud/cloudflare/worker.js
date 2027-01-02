@@ -75,7 +75,10 @@ export default {
         const b = await req.json();
         return Response.json(await say(env, b.text, b.buttons));
       }
-      if (url.pathname === "/claim" && req.method === "POST") return Response.json(await claim(env, (await req.json()).version));
+      if (url.pathname === "/claim" && req.method === "POST") {
+        const body = await req.json();
+        return Response.json(await claim(env, body.version, body.here));
+      }
       if (url.pathname === "/tick") return Response.json({ ok: await tick(env).then(() => true) });
       if (url.pathname === "/check") return Response.json(await check(env));
       return new Response("History Studio", { status: 404 });
@@ -515,7 +518,7 @@ async function hook(e, env) {
   const s = await state(env);
   if (e.event === "stage") {
     await put(env, unitKey(job, key), { ...u, state: "running", started: Date.now() });
-    if (key === "gpu") s.gpu_start[job.id] = Date.now();
+    if (key === "gpu" && u.kernel !== MAC) s.gpu_start[job.id] = Date.now();
   }
   if (key === "gpu" && ["done", "failed"].includes(e.event) && s.gpu_start[job.id]) {
     const hours = (Date.now() - s.gpu_start[job.id]) / 3600e3;
@@ -584,6 +587,7 @@ const QUEUED = 30, REQUEUES = 1;
 const DAILY = "studio-gpu-daily";  // the notebook Kaggle starts on its own schedule: cloud/daily_gpu.py
 const dailyLink = (env) => `https://www.kaggle.com/code/${env.KAGGLE_USERNAME}/${DAILY}/edit`;
 const DAILY_EVERY = 2;  // hours between two runs of the daily notebook the worker starts itself
+const MAC = "mac";  // a GPU session on the Mac's Apple GPU (cloud.py gpu): no Kaggle kernel, no Kaggle GPU hours
 
 // The daily notebook run now, as cloud.py daily runs it: on 23 November it had a GPU at once while the API's session
 // waited, and took the videos over (/claim). The worker starts it when its own sessions stay queued, so a long queue
@@ -610,7 +614,8 @@ async function pushDaily(env, why) {
 // the daily notebook has started: it takes every daily video that waits for the GPU, from the queued API session too
 // (deleted, so it cannot start later and use the hours again). Test and smoke films run the newest code, which the
 // notebook does not mount, so they stay with the API.
-async function claim(env, version) {
+// here: the Mac asks (cloud.py gpu), its Apple GPU takes the smoke film too, on the code it has
+async function claim(env, version, here = false) {
   const s = await state(env);
   const jobs = [], live = new Set(), todo = [];
   for (const job of await batchJobs(env, s)) jobs.push([job, await units(env, job)]);
@@ -618,7 +623,7 @@ async function claim(env, version) {
   for (const [, all] of jobs) if (all.gpu?.started && all.gpu.nonce) live.add(all.gpu.nonce);
   for (const [job, all] of jobs) {
     const g = all.gpu;
-    if (!job.day || all.research?.state !== "done" || !g || (g.state === "pushed" && live.has(g.nonce))) continue;
+    if ((!job.day && !here) || all.research?.state !== "done" || !g || (g.state === "pushed" && live.has(g.nonce))) continue;
     if (["pushed", "waiting"].includes(g.state) || (g.state === "later" && Date.now() >= g.after)) todo.push([job, g]);
   }
   if (!todo.length) return { message: "No video waits for the GPU now." };
@@ -626,26 +631,32 @@ async function claim(env, version) {
   todo.splice(Math.max(0, Math.min(...Object.entries(GPU_CALLS).map(([role, n]) => Math.floor(left[role] / n)))));
   if (!todo.length) return { message: `Today's AI Studio calls are not enough for a video (read ${left.read}, see ${left.see} left).` };
   const good = await env.KV.get("good_version");
-  if (good && version !== good) {
-    const why = `The notebook ${DAILY} mounts code ${version}, the daily videos run ${good}: update its input ` +
-      `history-studio-code-good to the newest version (${dailyLink(env)}).`;
+  // the code its videos run: a smoke film the newest synced, a daily video what the last smoke film passed
+  const smoke = todo.some(([j]) => !j.day);
+  const code = (smoke ? await env.KV.get("code_version") : good) || version;
+  if (smoke && todo.length > 1) todo.splice(1);  // a smoke film tests its own code, alone
+  if (code !== version) {
+    const why = here ? `This Mac has code ${version}, the video runs ${code}: deploy that code here first (cloud.py deploy).`
+      : `The notebook ${DAILY} mounts code ${version}, the daily videos run ${good}: update its input ` +
+        `history-studio-code-good to the newest version (${dailyLink(env)}).`;
     await say(env, why);
     return { message: why };
   }
-  for (const k of new Set(todo.map(([, g]) => g.kernel).filter((k) => k && k !== DAILY))) {
+  const kernel = here ? MAC : DAILY;
+  for (const k of new Set(todo.map(([, g]) => g.kernel).filter((k) => k && k !== DAILY && k !== MAC))) {
     await kaggleApi(env, "DeleteKernel", { userName: env.KAGGLE_USERNAME, kernelSlug: k }).catch(() => null);
   }
   const nonce = crypto.randomUUID().slice(0, 8);
-  const code = good || version;
-  const run = { ...todo[0][0].run, stage: "gpu", nonce, kernel: DAILY, code, jobs: todo.map(([j]) => j.run) };
+  const run = { ...todo[0][0].run, stage: "gpu", nonce, kernel, code, jobs: todo.map(([j]) => j.run) };
   for (const [job, g] of todo) {
-    await put(env, unitKey(job, "gpu"), { ...g, state: "pushed", nonce, kernel: DAILY, at: Date.now(), waiting: null,
+    await put(env, unitKey(job, "gpu"), { ...g, state: "pushed", nonce, kernel, at: Date.now(), waiting: null,
       started: null, code, why: null, batch: todo.map(([j]) => j.id) });
   }
-  await env.KV.put("gpu_kernel", DAILY);
-  const message = `GPU session started by the notebook ${DAILY} for ${todo.map(([j]) => `day ${j.day}`).join(", ")}.`;
+  await env.KV.put("gpu_kernel", kernel);
+  const message = `GPU session started ${here ? "on the Mac" : `by the notebook ${DAILY}`} for ` +
+    `${todo.map(([j]) => `day ${j.day}`).join(", ")}.`;
   await say(env, message);
-  return { message, code: (await env.KV.get("kernel")).replace("__RUN__", JSON.stringify(run)) };
+  return { message, smoke, code: (await env.KV.get("kernel")).replace("__RUN__", JSON.stringify(run)) };
 }
 
 async function requeueGpu(env, s, u) {
@@ -686,6 +697,7 @@ async function watch(env, s) {
         continue;
       }
       if (!["pushed", "running"].includes(u.state) || Date.now() - u.at < GRACE) continue;
+      if (key === "gpu" && u.kernel === MAC) continue;  // the Mac reports itself; Kaggle knows nothing of it
       const status = key === "gpu" ? (gpu[u.kernel] ??= await kaggleStatus(env, u.kernel || "studio-gpu")) : await kaggleStatus(env, kernelOf(job, key));
       // Kaggle's time limit counts from the start, not from the push: a kernel two hours in the GPU queue had only
       // two of its four hours left before this counted it as lost and pushed it to the back of the queue again

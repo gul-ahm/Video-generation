@@ -476,7 +476,12 @@ def thumb_pictures(folder):
 def on_kaggle(s, plans, folder):
     """Every picture of the video drawn in one Kaggle run while the Mac speaks; the chapters later find them done.
     A clip line may become real footage, so it stays with the Mac."""
-    if not kaggle_gpu.ready() or os.getenv("AI_IMAGES", "1") != "1":
+    if os.getenv("AI_IMAGES", "1") != "1":
+        return 0
+    if not kaggle_gpu.ready():  # the GPU stage on the Mac (cloud.py gpu): the chapters draw theirs, the thumbnail's here
+        thumbs = thumb_pictures(folder)[1]
+        if thumbs and os.getenv("CLOUD") == "1" and visuals.engine() == "local":
+            visuals.local(thumbs, [])
         return 0
     todo, moves = [], []
     for i, (ch, plan) in enumerate(zip(s["chapters"], plans)):

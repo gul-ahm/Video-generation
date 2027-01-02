@@ -23,8 +23,9 @@ from pathlib import Path
 RUN = json.loads(r"""__RUN__""")
 # the work happens in /kaggle/temp, which Kaggle does not keep: the run's output is then only its log, a few kB to
 # download when something has to be checked (from /kaggle/working it was the whole studio, 25 minutes to fetch)
-W = Path("/kaggle/temp")
-HOME = W / "studio"
+W = Path(os.getenv("STUDIO_WORK", "/kaggle/temp"))
+HERE = os.getenv("STUDIO_HOME")  # cloud.py gpu: the Mac's own studio folder, its code and keys already in place
+HOME = Path(HERE) if HERE else W / "studio"
 NODE = "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz"
 
 
@@ -380,11 +381,13 @@ def main():
     jobs = RUN.pop("jobs", None) or [dict(RUN)]
     RUN.update(jobs[0])
     try:
-        unpack()
+        if not HERE:
+            unpack()
         sys.path.insert(0, str(HOME / "cloud"))
         if (hook("stage") or {}).get("ignored"):  # replaced while it waited in Kaggle's queue: another run does this
             return print("the worker is not waiting for this run any more; stopping", flush=True)
-        install(stage)
+        if not HERE:
+            install(stage)
     except BaseException as err:
         for job in jobs:
             RUN.update(job)
