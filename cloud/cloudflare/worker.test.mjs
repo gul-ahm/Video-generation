@@ -363,7 +363,7 @@ test("a GPU session goes as a notebook saved with Save & Run All, the other stag
   assert.deepEqual([r.type, r.how, r.api, p.type], ["script", undefined, false, "script"]);
 });
 
-test("a GPU session left in Kaggle's queue is sent again under a new name, three times at most", async () => {
+test("a GPU session left in Kaggle's queue is sent again under a new name once, then keeps its place", async () => {
   const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
   await w.tick();
   for (const r of w.pushes.filter((x) => x.stage === "research")) await w.report(r, "done");
@@ -381,9 +381,9 @@ test("a GPU session left in Kaggle's queue is sent again under a new name, three
   assert.notEqual(gpu[1].kernel.split("/")[1], first);
   assert.equal(gpu[1].jobs.length, 2);
   for (const id of ids) assert.equal(JSON.parse(w.kv.get(`unit:${id}:gpu`)).kernel, gpu[1].kernel.split("/")[1]);
-  assert.match(w.told.at(-1), /sat \d+ min in Kaggle's queue. Sent again as studio-gpu-\w+ \(1 of 3\)/);
+  assert.ok(w.told.some((t) => /sat \d+ min in Kaggle's queue. Sent again as studio-gpu-\w+ \(1 of 1\)/.test(t)));
   for (let i = 0; i < 4; i++) { age(31); await w.tick(); }
-  assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 4, "three times, then it waits for Kaggle");
+  assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 2, "a real queue: a new push would go to its end");
   assert.equal(JSON.parse(w.kv.get(`unit:${ids[0]}:gpu`)).state, "pushed", "not failed");
 });
 
@@ -451,24 +451,29 @@ test("the queue message carries the daily notebook's link, and the daily noteboo
   assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, 2);
 });
 
-test("a session the queue keeps after its requeues starts the daily notebook, at most every two hours", async () => {
-  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu") ? "queued" : "running") });
+test("a session the queue keeps starts the daily notebook, at most every two hours and not over its own queued run", async () => {
+  let daily = "complete";
+  const w = world({ perDay: 2, status: (url) => (url.includes("studio-gpu-daily") ? daily : url.includes("studio-gpu") ? "queued" : "running") });
   w.kv.set("daily", "print('daily')");
   const ids = await twoWaiting(w);
   const age = (min, requeues) => { for (const id of ids) { const k = `unit:${id}:gpu`; w.kv.set(k, JSON.stringify({ ...JSON.parse(w.kv.get(k)), at: Date.now() - min * 60e3, requeues })); } };
-  age(31, 3);
+  age(31, 1);
   await w.tick();
-  assert.equal(w.dailies.length, 1, "the requeues are spent, the notebook goes");
+  assert.equal(w.dailies.length, 1, "the requeue is spent, the notebook goes");
   assert.equal(w.dailies[0].kernelExecutionType, "SAVE_AND_RUN_ALL");
   assert.deepEqual(w.dailies[0].datasetDataSources, ["u/history-studio-code-good", "u/history-studio-assets", "u/history-studio-secrets"]);
   assert.match(JSON.parse(w.dailies[0].text).cells[0].source, /daily/);
   assert.match(w.told.at(-1), /waited 31 min in Kaggle's queue.*studio-gpu-daily was started/);
   const gpu = w.pushes.filter((r) => r.stage === "gpu").length;
-  age(200, 3);
+  age(200, 1);
   await w.tick();
   assert.equal(w.dailies.length, 1, "not again within two hours");
-  assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, gpu, "and no fourth requeue");
+  assert.equal(w.pushes.filter((r) => r.stage === "gpu").length, gpu, "and no second requeue");
   w.kv.set("daily_pushed", String(Date.now() - 2.1 * 3600e3));
+  daily = "queued";
+  await w.tick();
+  assert.equal(w.dailies.length, 1, "its run in the queue keeps its place");
+  daily = "complete";
   await w.tick();
   assert.equal(w.dailies.length, 2);
 });

@@ -576,10 +576,11 @@ async function kaggleStatus(env, kernel) {
   return String((await r.json().catch(() => ({}))).status || r.status).toLowerCase();
 }
 
-// A GPU session Kaggle keeps in its queue: the same kernel saved from the browser starts at once, so after
-// QUEUED minutes it is deleted and the session goes again under a new name, at most REQUEUES times; after that it
-// waits for Kaggle like before. Nothing is lost: what the videos made so far is on Drive.
-const QUEUED = 30, REQUEUES = 3;
+// A GPU session Kaggle keeps in its queue goes again once under a new name after QUEUED minutes: in November a
+// kernel name Kaggle had queued before stayed queued while a new one started in seconds. Once only: since December
+// the queue is real (position 1348 on 2 Jan, a new probe queued as well), and every new push goes to its end,
+// so the session keeps its place after that. Nothing is lost: what the videos made so far is on Drive.
+const QUEUED = 30, REQUEUES = 1;
 const DAILY = "studio-gpu-daily";  // the notebook Kaggle starts on its own schedule: cloud/daily_gpu.py
 const dailyLink = (env) => `https://www.kaggle.com/code/${env.KAGGLE_USERNAME}/${DAILY}/edit`;
 const DAILY_EVERY = 2;  // hours between two runs of the daily notebook the worker starts itself
@@ -591,6 +592,8 @@ async function pushDaily(env, why) {
   const last = Number(await env.KV.get("daily_pushed")) || 0;
   const code = await env.KV.get("daily");
   if (!code || Date.now() - last < DAILY_EVERY * 3600e3) return false;
+  // a run of it still in the queue keeps its place there; another version would only stand behind it
+  if (["queued", "running"].includes(await kaggleStatus(env, DAILY).catch(() => ""))) return false;
   const me = env.KAGGLE_USERNAME;
   await env.KV.put("daily_pushed", String(Date.now()));
   const out = await kaggleApi(env, "SaveKernel", {
